@@ -1,13 +1,32 @@
+import math
+
 import torch
 import torch.nn.functional as F
-from huggingface_hub import PyTorchModelHubMixin
 from torch import Tensor, nn
 
-from .config import CONFIG
-from .rotary import apply_rotary_emb, precompute_freqs_cis
-from .utils import assert_compatibility
-
 __all__ = ["CPC"]
+
+
+def precompute_freqs_cis(seq_len: int, n_elem: int, base: int = 10000) -> Tensor:
+    freqs = 1.0 / (base ** (torch.arange(0, n_elem, 2)[: (n_elem // 2)].float() / n_elem))
+    t = torch.arange(seq_len, device=freqs.device)
+    freqs = torch.outer(t, freqs)
+    freqs_cis = torch.polar(torch.ones_like(freqs), freqs)
+    return torch.stack([freqs_cis.real, freqs_cis.imag], dim=-1)
+
+
+def apply_rotary_emb(x: Tensor, freqs_cis: Tensor) -> Tensor:
+    xshaped = x.float().reshape(*x.shape[:-1], -1, 2)
+    freqs_cis = freqs_cis.view(1, xshaped.size(1), 1, xshaped.size(3), 2)
+    x_out2 = torch.stack(
+        [
+            xshaped[..., 0] * freqs_cis[..., 0] - xshaped[..., 1] * freqs_cis[..., 1],
+            xshaped[..., 1] * freqs_cis[..., 0] + xshaped[..., 0] * freqs_cis[..., 1],
+        ],
+        -1,
+    )
+    x_out2 = x_out2.flatten(3)
+    return x_out2.type_as(x)
 
 
 class ConvLayerBlock(nn.Module):
@@ -19,8 +38,7 @@ class ConvLayerBlock(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         x = self.conv(x)
         x = self.layer_norm(x.permute(0, 2, 1)).permute(0, 2, 1)
-        x = F.relu(x)
-        return x
+        return F.relu(x)
 
 
 class MultiHeadAttention(nn.Module):
@@ -43,12 +61,11 @@ class MultiHeadAttention(nn.Module):
         v = v.view(batch_size, seq_len, self.num_heads, self.head_dim)
         q = apply_rotary_emb(q, self.freqs_cis)
         k = apply_rotary_emb(k, self.freqs_cis)
-        q, k, v = map(lambda x: x.transpose(1, 2), (q, k, v))
+        q, k, v = (x.transpose(1, 2) for x in (q, k, v))
         dropout_p = 0.0 if not self.training else self.dropout
         y = F.scaled_dot_product_attention(q, k, v, dropout_p=dropout_p, is_causal=True)
         y = y.transpose(1, 2).contiguous().view(batch_size, seq_len, self.dout)
-        y = self.proj(y)
-        return y
+        return self.proj(y)
 
 
 class Predictor(nn.Module):
@@ -77,28 +94,26 @@ class Predictor(nn.Module):
         self.ln_fully_connected = nn.LayerNorm(hidden_size)
 
     def forward(self, x: Tensor) -> Tensor:
-        y: Tensor = self.ln_multihead(x + self.multihead(x))
-        B, S, _ = y.size()
-        x = self.fully_connected(y).view(B, S, self.num_predicts, self.hidden_size)
-        y = y.view(B, S, 1, self.hidden_size).expand(B, S, self.num_predicts, self.hidden_size)
+        y = self.ln_multihead(x + self.multihead(x))
+        bsz, seqlen, _ = y.size()
+        x = self.fully_connected(y).view(bsz, seqlen, self.num_predicts, self.hidden_size)
+        y = y.view(bsz, seqlen, 1, self.hidden_size).expand(bsz, seqlen, self.num_predicts, self.hidden_size)
         return self.ln_fully_connected(self.last_linear(x + y))
 
 
-class CPC(nn.Module, PyTorchModelHubMixin):
+class CPC(nn.Module):
     def __init__(
         self,
-        hidden_size: int = CONFIG.hidden_size,
-        window_size: int = CONFIG.window_size,
-        num_predicts: int = CONFIG.num_predicts,
-        num_lstm_layers: int = CONFIG.num_lstm_layers,
-        fully_connected_dim: int = CONFIG.fully_connected_dim,
-        num_heads: int = CONFIG.num_heads,
-        dropout: float = CONFIG.dropout,
+        hidden_size: int = 256,
+        window_size: int = 20480,
+        num_predicts: int = 12,
+        num_lstm_layers: int = 2,
+        fully_connected_dim: int = 2048,
+        num_heads: int = 8,
+        dropout: float = 0.1,
     ) -> None:
         super().__init__()
-        assert_compatibility(window_size, num_predicts)
         self.window_size = window_size
-        self.downsampling_factor = 160
         self.encoder = nn.Sequential(
             ConvLayerBlock(1, hidden_size, 10, 5, 3),
             ConvLayerBlock(hidden_size, hidden_size, 8, 4, 2),
@@ -120,6 +135,10 @@ class CPC(nn.Module, PyTorchModelHubMixin):
             fully_connected_dim,
             num_heads,
         )
+
+    @property
+    def downsampling_factor(self) -> int:
+        return math.prod([conv.stride for conv in self.encoder])
 
     def forward(self, past: Tensor, future: Tensor) -> tuple[Tensor, Tensor]:
         assert past.shape[2] == future.shape[2] == self.window_size

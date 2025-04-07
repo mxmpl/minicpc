@@ -1,10 +1,7 @@
-import warnings
+from collections.abc import Iterable
 from pathlib import Path
-from typing import Iterable
 
 import torch
-
-from .config import CONFIG
 
 
 def previous_checkpoint(run_dir: Path) -> Path | None:
@@ -14,14 +11,20 @@ def previous_checkpoint(run_dir: Path) -> Path | None:
     return max(ckpts, key=lambda x: int(x.stem.removeprefix("epoch_")))
 
 
+class NonFiniteError(Exception):
+    """Non finite values were found."""
+
+
 def params_norm(
-    params: torch.Tensor | Iterable[torch.Tensor], norm_type: float = 2.0, error_if_nonfinite: bool = False
+    params: torch.Tensor | Iterable[torch.Tensor],
+    norm_type: float = 2.0,
+    *,
+    error_if_nonfinite: bool = False,
 ) -> float:
-    if isinstance(params, torch.Tensor):
-        params = [params]
-    total_norm = torch.linalg.norm(torch.stack([torch.linalg.vector_norm(p, norm_type) for p in params]), norm_type)
+    params = (params,) if isinstance(params, torch.Tensor) else tuple(params)
+    total_norm = torch.linalg.norm(torch.stack(torch._foreach_norm(params, norm_type)), norm_type)
     if error_if_nonfinite and torch.logical_or(total_norm.isnan(), total_norm.isinf()):
-        raise ValueError("Parameters contain non-finite values")
+        raise NonFiniteError
     return total_norm.item()
 
 
@@ -37,7 +40,7 @@ class AverageMeter:
         self.sum = 0
         self.count = 0
 
-    def update(self, val: float, n: int = 1) -> None:
+    def update(self, val: float | torch.Tensor, n: int = 1) -> None:
         self.val = val
         self.sum += val * n
         self.count += n
@@ -45,6 +48,8 @@ class AverageMeter:
 
     def log(self) -> float:
         avg = self.avg
+        if isinstance(avg, torch.Tensor):
+            avg = avg.item()
         self.reset()
         return avg
 
@@ -61,24 +66,3 @@ class Records:
 
     def log(self) -> dict[str, float]:
         return {name: meter.log() for name, meter in self.meters.items()}
-
-
-def assert_compatibility(window_size: int, num_predicts: int) -> None:
-    warning = ""
-    if window_size != CONFIG.window_size:
-        warning += (
-            f"The model is created with window_size={window_size} instead of {CONFIG.window_size}."
-            " -> Dataset and samplers provided in this library will fail.\n"
-        )
-    if num_predicts != CONFIG.num_predicts:
-        warning += (
-            f"The model is created with num_predicts={num_predicts} instead of {CONFIG.num_predicts}."
-            " -> CPCCriterion will fail.\n"
-        )
-    if warning:
-        warnings.warn(
-            "Incompatible parameters\n"
-            + warning
-            + " Either use the default value(s), or change the global configuration by setting"
-            " `FASTCPC_CONFIG` to your JSON config file."
-        )

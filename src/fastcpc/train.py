@@ -1,22 +1,52 @@
 import dataclasses
-import importlib
 import time
 from pathlib import Path
+from typing import Literal
 
 import torch
-from accelerate import Accelerator
-from accelerate.utils import tqdm
 from torch.optim import Adam, lr_scheduler
 from torch.utils.data import DataLoader
+from tqdm import tqdm
 
 from .augmentation import PitchReverbAugment
-from .config import CONFIG
-from .criterion import CPCCriterion
+from .criterion import ContrastiveLoss
 from .data import AudioSequenceDataset, SameSpeakerBatchSampler
 from .model import CPC
-from .utils import Records, manifest_duration_in_seconds, params_norm, previous_checkpoint
+from .utils import Records, params_norm, previous_checkpoint
 
 __all__ = ["train"]
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    train_manifest: str
+    val_manifest: str
+    workdir: str
+    wandb_name: str
+    wandb_project: str
+    random_seed: int = 1234
+    sample_rate: int = 16000
+    hidden_size: int = 256
+    num_lstm_layers: int = 2
+    num_predicts: int = 12
+    negative_samples: int = 128
+    fully_connected_dim: int = 2048
+    dropout: float = 0.1
+    num_heads: int = 8
+    learning_rate: float = 2e-4
+    scheduler_iters: int = 10
+    window_size: int = 20480
+    batch_size: int = 8
+    num_epochs: int = 100
+    num_workers: int = 4
+    log_interval: int = 1000
+    max_grad_norm: float = 1000
+    allow_overlap: bool = True
+    wandb_mode: Literal["online", "offline", "disabled"] = "offline"
+
+    @property
+    def dir(self) -> Path:
+        return Path(self.workdir).resolve() / self.wandb_project / self.wandb_name
 
 
 @torch.inference_mode()
@@ -32,65 +62,66 @@ def evaluation(model: CPC, criterion: CPCCriterion, loader: DataLoader) -> tuple
     return total_loss / len(loader), total_accuracy / len(loader)
 
 
-def train(run_name: str, workdir: str, train_manifest: str, val_manifest: str, project_name: str = "cpc") -> None:
-    run_dir = Path(workdir).resolve() / project_name / run_name
-    run_dir.mkdir(parents=True, exist_ok=True)
-    accelerator = Accelerator(project_dir=run_dir, log_with="wandb")
-    accelerator.init_trackers(
-        project_name,
-        config=dataclasses.asdict(CONFIG) | {"train": Path(train_manifest).stem, "val": Path(val_manifest).stem},
-        init_kwargs={"wandb": {"mode": CONFIG.wandb_mode, "name": run_name, "dir": Path(workdir).resolve()}},
+def train(cfg: Config) -> None:
+    cfg.dir.mkdir(parents=True, exist_ok=True)
+    device = torch.device("cuda")
+    seed = cfg.random_seed
+    model = CPC(
+        hidden_size=cfg.hidden_size,
+        window_size=cfg.window_size,
+        num_predicts=cfg.num_predicts,
+        num_lstm_layers=cfg.num_lstm_layers,
+        fully_connected_dim=cfg.fully_connected_dim,
+        num_heads=cfg.num_heads,
+        dropout=cfg.dropout,
     )
-    if accelerator.is_main_process:
-        wandb_run = accelerator.get_tracker("wandb", unwrap=True)
-        wandb_run.log_code(Path(importlib.util.find_spec("fastcpc").origin).parent)
-        accelerator.print(f"Run dir: {run_dir}.\nWandb dir: {Path(wandb_run.dir).parent}")
-
-    seed = CONFIG.random_seed + accelerator.process_index
-    model = CPC()
-    criterion = CPCCriterion(torch.Generator(device=accelerator.device).manual_seed(seed))
-    optimizer = Adam(model.parameters(), lr=CONFIG.learning_rate * accelerator.num_processes)
-    scheduler = lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1, total_iters=CONFIG.scheduler_iters)
+    criterion = ContrastiveLoss(torch.Generator(device=device).manual_seed(seed))
+    optimizer = Adam(model.parameters(), lr=cfg.learning_rate)
+    scheduler = lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1, total_iters=cfg.scheduler_iters)
     transform = PitchReverbAugment(random_seed=seed)
-    train_dataset = AudioSequenceDataset(train_manifest, transform=transform)
-    train_sampler = SameSpeakerBatchSampler(train_dataset.sequences, seed)
-    train_loader = DataLoader(train_dataset, batch_sampler=train_sampler, num_workers=CONFIG.num_workers)
-    val_dataset = AudioSequenceDataset(val_manifest)
-    val_loader = DataLoader(val_dataset, shuffle=False, batch_size=CONFIG.batch_size, num_workers=CONFIG.num_workers)
-
-    accelerator.print(f"Train duration after splitting: {train_dataset.duration_in_seconds / 3600:.2f}h")
-    accelerator.print(f"Train duration after batching: {train_sampler.duration_in_seconds / 3600:.2f}h")
-
-    model, criterion, optimizer, train_loader, val_loader, scheduler = accelerator.prepare(
-        model, criterion, optimizer, train_loader, val_loader, scheduler
+    dataset = AudioSequenceDataset(
+        cfg.train_manifest,
+        window_size=cfg.window_size,
+        transform=transform,
+        allow_overlap=cfg.allow_overlap,
     )
+    sampler = SameSpeakerBatchSampler(
+        dataset.sequences,
+        seed,
+        batch_size=cfg.batch_size,
+        window_size=cfg.window_size,
+    )
+    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=CONFIG.num_workers)
+
+    print(f"Train duration after splitting: {dataset.duration_in_seconds / 3600:.2f}h")
+    print(f"Train duration after batching: {sampler.duration_in_seconds / 3600:.2f}h")
 
     if (ckpt := previous_checkpoint(run_dir)) is not None:
         accelerator.print(f"Resuming from {ckpt}")
         accelerator.load_state(ckpt)
         initial_epoch = int(ckpt.stem.removeprefix("epoch_"))
-        step = len(train_loader) * initial_epoch
-        train_loader.iteration = initial_epoch
-        train_loader.batch_sampler.batch_sampler.set_epoch(initial_epoch)
+        step = len(loader) * initial_epoch
+        loader.iteration = initial_epoch
+        loader.batch_sampler.batch_sampler.set_epoch(initial_epoch)
     else:
         step, initial_epoch = 0, 0
 
     records = Records(
         ["train/loss_mean", "train/acc_mean"]
         + ["train/batch_time", "train/data_time", "train/grad_norm", "train/params_norm"]
-        + [f"train/loss_{i}" for i in range(CONFIG.num_predicts)]
-        + [f"train/acc_{i}" for i in range(CONFIG.num_predicts)]
+        + [f"train/loss_{i}" for i in range(cfg.num_predicts)]
+        + [f"train/acc_{i}" for i in range(cfg.num_predicts)]
     )
-    pbar = tqdm(total=CONFIG.num_epochs * len(train_loader), initial=step)
-    for epoch in range(initial_epoch, CONFIG.num_epochs):
+    pbar = tqdm(total=cfg.num_epochs * len(loader), initial=step)
+    for epoch in range(initial_epoch, cfg.num_epochs):
         pbar.set_description("Training")
         model.train()
         tick = time.perf_counter()
-        for past, future in train_loader:
+        for past, future in loader:
             records["train/data_time"].update(time.perf_counter() - tick)
             predictions, latent = model(past, future)
             losses, accuracies = criterion(predictions, latent)
-            accelerator.backward(losses.sum())
+            losses.sum().backward()
             if accelerator.sync_gradients:
                 total_norm = accelerator.clip_grad_norm_(model.parameters(), max_norm=CONFIG.max_grad_norm)
                 records["train/grad_norm"].update(total_norm)
@@ -112,7 +143,7 @@ def train(run_name: str, workdir: str, train_manifest: str, val_manifest: str, p
             tick = time.perf_counter()
         scheduler.step()
         # Disable safe serialization because of LSTM, otherwise some weights are not saved
-        accelerator.save_state(run_dir / f"epoch_{epoch+1}", safe_serialization=False)
+        accelerator.save_state(run_dir / f"epoch_{epoch + 1}", safe_serialization=False)
         pbar.set_description("Validation ongoing...")
         val_loss, val_acc = evaluation(model, criterion, val_loader)
         accelerator.log({"val/loss_mean": val_loss, "val/acc_mean": val_acc, "epoch": epoch}, step)

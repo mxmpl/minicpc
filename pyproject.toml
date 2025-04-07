@@ -1,32 +1,38 @@
 [build-system]
-requires = ["setuptools"]
-build-backend = "setuptools.build_meta"
+requires = ["flit_core>=3.2,<4"]
+build-backend = "flit_core.buildapi"
 
 [project]
 name = "fastcpc"
 version = "0.1"
-requires-python = ">=3.11"
+requires-python = ">=3.12"
 authors = [{ name = "Maxime Poli" }]
+description = "Faster CPC"
 dependencies = [
-    "accelerate",
-    "huggingface_hub",
-    "torch>=2.2.2",
-    "torchaudio",
-    "tqdm",
-    "numpy",
-    "more_itertools",
-    "polars",
-    "wandb",
+    "more-itertools>=10.6.0",
+    "numpy>=2.2.3",
+    "polars>=1.24.0",
+    "torch>=2.6.0",
+    "torchaudio>=2.6.0",
+    "tqdm>=4.67.1",
+    "wandb>=0.19.8",
 ]
 
 [project.scripts]
 fastcpc = "fastcpc.__main__:main"
 
-[tool.setuptools.packages.find]
-where = ["src"]
-
 [tool.ruff]
 line-length = 119
 
-[tool.ruff.isort]
-known-first-party = ["fastcpc"]
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "COM812",
+    "D",
+    "N812",
+    "PLR0913",
+    "S101",
+]
+
+[tool.ruff.lint.flake8-self]
+extend-ignore-names = ["_foreach_norm"]

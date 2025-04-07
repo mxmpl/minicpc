@@ -2,49 +2,52 @@ import torch
 from torch import nn
 from torch.nn import functional as F
 
-from .config import CONFIG
-
-__all__ = ["CPCCriterion"]
+__all__ = ["ContrastiveLoss"]
 
 
-class CPCCriterion(nn.Module):
-    def __init__(self, generator: torch.Generator) -> None:
+class ContrastiveLoss(nn.Module):
+    def __init__(
+        self,
+        generator: torch.Generator,
+        *,
+        num_predicts: int = 12,
+        negative_samples: int = 128,
+    ) -> None:
         super().__init__()
         self.generator = generator
+        self.negative_samples = negative_samples
+        self.num_predicts = num_predicts
 
     def sample_for_prediction(self, batch: torch.Tensor, window_size: int) -> list[torch.Tensor]:
         batch_size, negative, dim = batch.shape
         batch_idx = torch.randint(
             low=0,
             high=batch_size,
-            size=(CONFIG.negative_samples * window_size * batch_size,),
+            size=(self.negative_samples * window_size * batch_size,),
             device=batch.device,
             generator=self.generator,
         )
         seq_idx = torch.randint(
             low=1,
             high=negative,
-            size=(CONFIG.negative_samples * window_size * batch_size,),
+            size=(self.negative_samples * window_size * batch_size,),
             device=batch.device,
             generator=self.generator,
         )
         base_idx = torch.arange(0, window_size, device=batch.device)
         base_idx = (
             base_idx.view(1, 1, window_size)
-            .expand(1, CONFIG.negative_samples, window_size)
-            .expand(batch_size, CONFIG.negative_samples, window_size)
+            .expand(1, self.negative_samples, window_size)
+            .expand(batch_size, self.negative_samples, window_size)
         )
         seq_idx += base_idx.contiguous().view(-1)
         seq_idx = torch.remainder(seq_idx, negative)
         ext_idx = seq_idx + batch_idx * negative
-        neg_ext = batch.contiguous().view(-1, dim)[ext_idx].view(batch_size, CONFIG.negative_samples, window_size, dim)
+        neg_ext = batch.contiguous().view(-1, dim)[ext_idx].view(batch_size, self.negative_samples, window_size, dim)
 
         outputs = []
-        for k in range(1, CONFIG.num_predicts + 1):
-            if k < CONFIG.num_predicts:
-                pos_seq = batch[:, k : -(CONFIG.num_predicts - k)]
-            else:
-                pos_seq = batch[:, k:]
+        for k in range(1, self.num_predicts + 1):
+            pos_seq = batch[:, k : -(self.num_predicts - k)]
             pos_seq = pos_seq.view(batch_size, 1, pos_seq.size(1), dim)
             full_seq = torch.cat((pos_seq, neg_ext), dim=1)  # Add the positive sample to the first position
             outputs.append(full_seq)
@@ -52,7 +55,7 @@ class CPCCriterion(nn.Module):
 
     def forward(self, predictions: torch.Tensor, latent: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         batch_size, seq_size, _ = latent.size()
-        window_size = seq_size - CONFIG.num_predicts
+        window_size = seq_size - self.num_predicts
         target = torch.zeros((batch_size * window_size), dtype=torch.long, device=latent.device)
         out_losses, out_acc = [], []
         for k, sampled in enumerate(self.sample_for_prediction(latent, window_size)):
