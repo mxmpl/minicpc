@@ -45,7 +45,7 @@ class InfoNCELoss(nn.Module):
     def accuracies(self, logits: Tensor, flat_idx: Tensor) -> Tensor:
         batch_size, window_size, num_predicts, _ = logits.shape
         seq_len = window_size + num_predicts
-        steps = torch.arange(window_size, device=logits.device).unsqueeze(1) + torch.arange(1, num_predicts + 1)
+        steps = torch.arange(window_size, device=logits.device).unsqueeze(1) + torch.arange(1, num_predicts + 1, device=logits.device)
         positive_idx = torch.arange(batch_size, device=logits.device).view(-1, 1, 1) * seq_len + steps  # (B, W, K)
         is_positive = flat_idx.unsqueeze(2) == positive_idx.unsqueeze(3)  # (B, W, K, N)
         best_negative = logits[..., 1:].masked_fill(is_positive, -torch.inf).amax(dim=-1)
