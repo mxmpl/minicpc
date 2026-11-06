@@ -38,6 +38,10 @@ The working directory contains:
 Audio is decoded with [torchcodec](https://github.com/meta-pytorch/torchcodec), which requires FFmpeg (versions 4 to 9).
 Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
 
+Training augments the past with pitch shift + reverb, as in CPC3 (`augment_past`, on by default). This calls the
+[sox](https://sourceforge.net/projects/sox/) command line tool once per window, so `sox` must be on the `PATH` of the
+training job. Use about as many data loading workers as physical CPU cores.
+
 To load a pretrained model, either a fastcpc checkpoint (with its `config.json` in the same directory) or a CPC3
 checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL:
 ```python

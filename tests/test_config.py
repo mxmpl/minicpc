@@ -55,7 +55,7 @@ def test_read_config_unknown_key(tmp_path: Path, table: str, key: str) -> None:
 
 def test_example_config() -> None:
     cfg = read_config(ROOT / "configs" / "cpc.toml")
-    assert not cfg.augment_past  # No augmentation backend yet
+    assert cfg.augment_past  # CPC3 recipe: pitch + reverb augmentation of the past
     assert cfg.model == CPCConfig()
 
 
