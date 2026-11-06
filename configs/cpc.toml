@@ -1,0 +1,4 @@
+workdir = "/path/to/workdir/cpc-librispeech"
+train_manifest = "/path/to/manifests/train-clean-100.csv"
+val_manifest = "/path/to/manifests/dev-clean.csv"
+augment_past = false  # No backend yet for the pitch + reverb augmentation (see PLAN.md)

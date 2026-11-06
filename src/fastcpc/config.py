@@ -1,0 +1,64 @@
+import dataclasses
+import math
+import tomllib
+from os import PathLike
+from pathlib import Path
+from typing import Any
+
+__all__ = ["CPCConfig", "Config", "read_config"]
+
+
+@dataclasses.dataclass(frozen=True)
+class CPCConfig:
+    """Architecture of `CPC`. Defaults follow the CPC3 recipe (2-layer LSTM, multihead predictor)."""
+
+    hidden_size: int = 256
+    window_size: int = 20480
+    num_predicts: int = 12
+    num_lstm_layers: int = 2
+    fully_connected_dim: int = 2048
+    num_heads: int = 8
+    dropout: float = 0.1
+
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "CPCConfig":
+        """Model configuration from a full training configuration (with a "model" entry) or a bare model one."""
+        return cls(**data.get("model", data))
+
+
+@dataclasses.dataclass(frozen=True)
+class Config:
+    workdir: str
+    train_manifest: str
+    val_manifest: str
+    random_seed: int = 1234
+    model: CPCConfig = dataclasses.field(default_factory=CPCConfig)
+
+    # Loss
+    negative_samples: int = 128
+
+    # Optimization
+    learning_rate: float = 2e-4
+    lr_ramp_epochs: int = 10  # LR is multiplied by min(1, (epoch + 1) / lr_ramp_epochs), as in CPC3
+    max_grad_norm: float = math.inf  # No clipping in CPC3, the norm is still logged
+    batch_size: int = 64
+    num_epochs: int = 200
+
+    # Data
+    augment_past: bool = True
+    random_offset: bool = True  # Shift all training windows by a random offset in [0, window_size // 2] each epoch
+    num_workers: int = 8
+
+    # Logging and checkpointing (in steps)
+    log_interval: int = 1000
+    save_interval: int = 5000
+
+    @property
+    def dir(self) -> Path:
+        return Path(self.workdir).resolve()
+
+
+def read_config(path: str | PathLike) -> Config:
+    """Read a TOML training configuration. The model configuration is in the optional `[model]` table."""
+    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
+    return Config(**data | {"model": CPCConfig(**data.get("model", {}))})

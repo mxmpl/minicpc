@@ -1,14 +1,55 @@
+import hashlib
+import json
 from collections.abc import Iterable
+from os import PathLike
 from pathlib import Path
+from typing import Any, BinaryIO
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlparse
+from urllib.request import urlopen
 
+import orjson
 import torch
+from torch.hub import load_state_dict_from_url
 
 
-def previous_checkpoint(run_dir: Path) -> Path | None:
-    ckpts = list(run_dir.glob("epoch_*/"))
-    if not ckpts:
-        return None
-    return max(ckpts, key=lambda x: int(x.stem.removeprefix("epoch_")))
+def is_url(path: str | PathLike) -> bool:
+    return urlparse(str(path)).scheme in {"http", "https"}
+
+
+def load_checkpoint(path: str | PathLike) -> dict[str, Any]:
+    """Load a checkpoint on CPU, from a local path or a URL (downloaded once to the torch hub cache)."""
+    if not is_url(path):
+        return torch.load(path, map_location="cpu", weights_only=True)
+    url = str(path)
+    # Prefix the cached file name with a hash of the URL: checkpoints from different runs share names (epoch_10.pt)
+    file_name = f"{hashlib.sha256(url.encode()).hexdigest()[:16]}-{Path(urlparse(url).path).name}"
+    return load_state_dict_from_url(url, map_location="cpu", weights_only=True, file_name=file_name)
+
+
+def read_sibling_json(path: str | PathLike, name: str) -> dict[str, Any] | None:
+    """Read the JSON file `name` in the same directory as `path` (local path or URL). None if it does not exist."""
+    if not is_url(path):
+        sibling = Path(path).parent / name
+        return json.loads(sibling.read_text(encoding="utf-8")) if sibling.is_file() else None
+    try:
+        with urlopen(urljoin(str(path), name)) as response:  # noqa: S310 (http(s) only, checked by is_url)
+            return json.load(response)
+    except HTTPError as error:
+        if error.code == 404:
+            return None
+        raise
+
+
+def save_atomic(obj: Any, path: Path) -> None:
+    tmp_path = path.with_name(path.name + ".tmp")
+    torch.save(obj, tmp_path)
+    tmp_path.replace(path)
+
+
+def write_jsonl(file: BinaryIO, infos: dict[str, Any]) -> None:
+    file.write(orjson.dumps(infos, option=orjson.OPT_APPEND_NEWLINE))
+    file.flush()
 
 
 class NonFiniteError(Exception):
@@ -29,40 +70,48 @@ def params_norm(
 
 
 class AverageMeter:
-    """Computes and stores the average and current value"""
+    """Compute and store the average and current value."""
 
-    def __init__(self) -> None:
+    def __init__(self, device: torch.device, dtype: torch.dtype = torch.float32) -> None:
+        self.device = device
+        self.dtype = dtype
         self.reset()
 
     def reset(self) -> None:
-        self.val = 0
-        self.avg = 0
-        self.sum = 0
-        self.count = 0
+        self.sum = torch.zeros((), device=self.device, dtype=self.dtype)
+        self.count = torch.zeros((), device=self.device, dtype=torch.long)
 
-    def update(self, val: float | torch.Tensor, n: int = 1) -> None:
-        self.val = val
+    def update(self, val: torch.Tensor, n: int = 1) -> None:
         self.sum += val * n
         self.count += n
-        self.avg = self.sum / self.count
 
-    def log(self) -> float:
-        avg = self.avg
-        if isinstance(avg, torch.Tensor):
-            avg = avg.item()
+    def pop(self) -> float:
+        avg = self.sum / self.count
         self.reset()
-        return avg
+        return avg.item()
 
 
-class Records:
+class AverageMeters:
     """Record average meters for multiple values."""
 
-    def __init__(self, names: list[str]) -> None:
+    def __init__(self, names: list[str], device: torch.device, *, dtype: torch.dtype = torch.float32) -> None:
         self.names = names
-        self.meters = {name: AverageMeter() for name in names}
+        self.device = device
+        self.dtype = dtype
+        self.meters = {name: AverageMeter(device, dtype) for name in names}
 
     def __getitem__(self, name: str) -> AverageMeter:
         return self.meters[name]
 
-    def log(self) -> dict[str, float]:
-        return {name: meter.log() for name, meter in self.meters.items()}
+    def reset(self) -> None:
+        for meter in self.meters.values():
+            meter.reset()
+
+    def update(self, **kwargs: torch.Tensor) -> None:
+        for name, value in kwargs.items():
+            if name not in self.meters:
+                self.meters[name] = AverageMeter(self.device, self.dtype)
+            self.meters[name].update(value)
+
+    def pop(self) -> dict[str, float]:
+        return {name: meter.pop() for name, meter in self.meters.items()}

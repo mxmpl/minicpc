@@ -2,7 +2,9 @@ import argparse
 import csv
 from pathlib import Path
 
-import torchaudio
+from tqdm import tqdm
+
+from fastcpc.data import num_samples
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Small utility to build Librispeech manifest files")
@@ -10,21 +12,10 @@ if __name__ == "__main__":
     parser.add_argument("manifest")
     args = parser.parse_args()
     root = Path(args.root).resolve()
-
-    with open(args.manifest, "w", newline="") as csvfile:
-        fieldnames = ["fileid", "path", "num_frames", "speaker"]
-        writer = csv.DictWriter(csvfile, fieldnames=fieldnames)
+    with Path(args.manifest).open("w", newline="") as csvfile:
+        writer = csv.DictWriter(csvfile, fieldnames=["fileid", "path", "num_samples", "speaker"])
         writer.writeheader()
-        for speaker in root.glob("*/"):
-            for chapter in speaker.glob("*/"):
-                for file in chapter.glob("*.flac"):
-                    fileid = file.stem
-                    num_frames = torchaudio.info(str(file)).num_frames
-                    writer.writerow(
-                        {
-                            "fileid": fileid,
-                            "path": str(file),
-                            "num_frames": num_frames,
-                            "speaker": speaker.name,
-                        }
-                    )
+        for file in tqdm(sorted(root.glob("*/*/*.flac"))):
+            speaker = file.parent.parent.name
+            row = {"fileid": file.stem, "path": str(file), "num_samples": num_samples(file), "speaker": speaker}
+            writer.writerow(row)

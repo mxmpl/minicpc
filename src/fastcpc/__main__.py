@@ -2,34 +2,24 @@ import argparse
 from importlib.metadata import version
 
 
-def parser_train(subparsers) -> None:
-    parser = subparsers.add_parser("train", description="Train a CPC model")
-    parser.add_argument("run", type=str, help="name of the current run")
-    parser.add_argument("workdir", type=str, help="path to the working directory")
-    parser.add_argument("train", type=str, help="path to the train manifest file")
-    parser.add_argument("val", type=str, help="path to the validation manifest file")
-    parser.add_argument("--project", type=str, default="cpc", help="name of the project (default: %(default)s)")
-
-
-def parser_extract_features(subparsers) -> None:
-    parser = subparsers.add_parser("extract", description="Extract features with a pretrained CPC model")
-    parser.add_argument("model", type=str, help="path to the model checkpoint")
-    parser.add_argument("manifest", type=str, help="path to the manifest file")
-    parser.add_argument("output", type=str, help="path to the output directory")
-
-
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train CPC fast")
     parser.add_argument("-V", "--version", action="version", version=version("fastcpc"), help="show the version")
     subparsers = parser.add_subparsers(dest="command", help="command to run")
-    parser_train(subparsers)
-    parser_extract_features(subparsers)
+    train_parser = subparsers.add_parser("train", description="Train a CPC model on a single GPU")
+    train_parser.add_argument("config", type=str, help="path to the TOML training configuration")
+    extract_parser = subparsers.add_parser("extract", description="Extract features with a pretrained CPC model")
+    extract_parser.add_argument("model", type=str, help="path or URL of the model checkpoint (fastcpc or CPC3)")
+    extract_parser.add_argument("manifest", type=str, help="path to the manifest file (CSV or JSONL)")
+    extract_parser.add_argument("output", type=str, help="path to the output directory")
+
     args = parser.parse_args()
 
     if args.command == "train":
+        from .config import read_config
         from .train import train
 
-        train(args.run, args.workdir, args.train, args.val, args.project)
+        train(read_config(args.config))
     elif args.command == "extract":
         from .features import extract_features
 

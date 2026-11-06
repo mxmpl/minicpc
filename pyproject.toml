@@ -1,38 +1,47 @@
+[project]
+name = "fastcpc"
+version = "0.1.0"
+description = "Minimal implementation of CPC training"
+requires-python = ">=3.12"
+authors = [{ name = "Maxime Poli" }]
+dependencies = [
+  "more-itertools>=10.6.0",
+  "numpy>=2.2.3",
+  "orjson>=3.13.0",
+  "polars>=1.24.0",
+  "torch>=2.11.0",
+  "torchaudio>=2.11.1",
+  "torchcodec>=0.17.0",
+  "torchdata>=0.11.0",
+  "tqdm>=4.67.1",
+]
+
+[dependency-groups]
+dev = [
+  "prek>=0.5.10",
+]
+
 [build-system]
 requires = ["flit_core>=3.2,<4"]
 build-backend = "flit_core.buildapi"
-
-[project]
-name = "fastcpc"
-version = "0.1"
-requires-python = ">=3.12"
-authors = [{ name = "Maxime Poli" }]
-description = "Faster CPC"
-dependencies = [
-    "more-itertools>=10.6.0",
-    "numpy>=2.2.3",
-    "polars>=1.24.0",
-    "torch>=2.6.0",
-    "torchaudio>=2.6.0",
-    "tqdm>=4.67.1",
-    "wandb>=0.19.8",
-]
-
-[project.scripts]
-fastcpc = "fastcpc.__main__:main"
 
 [tool.ruff]
 line-length = 119
 
 [tool.ruff.lint]
-select = ["ALL"]
-ignore = [
-    "COM812",
-    "D",
-    "N812",
-    "PLR0913",
-    "S101",
+preview = true
+select = [
+  "correctness",
+  "suspicious",
+  "complexity",
+  "performance",
+  "style",
+  "security",
 ]
 
 [tool.ruff.lint.flake8-self]
 extend-ignore-names = ["_foreach_norm"]
+
+[tool.typos.default.extend-words]
+dout = "dout"
+NCE = "NCE"

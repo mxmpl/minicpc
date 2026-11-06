@@ -1,150 +1,155 @@
 import dataclasses
-import time
-from pathlib import Path
-from typing import Literal
+from contextlib import ExitStack
 
+import orjson
 import torch
-from torch.optim import Adam, lr_scheduler
-from torch.utils.data import DataLoader
+from torch.optim import Adam
+from torch.optim.lr_scheduler import LambdaLR
+from torchdata.stateful_dataloader import StatefulDataLoader
 from tqdm import tqdm
 
-from .augmentation import PitchReverbAugment
-from .criterion import ContrastiveLoss
-from .data import AudioSequenceDataset, SameSpeakerBatchSampler
-from .model import CPC
-from .utils import Records, params_norm, previous_checkpoint
+from .config import Config
+from .data import SameSpeakerBatchSampler, build_dataloader
+from .model import CONFIG_FILE, CPC, InfoNCELoss
+from .utils import AverageMeters, params_norm, save_atomic, write_jsonl
 
 __all__ = ["train"]
 
-
-@dataclasses.dataclass(frozen=True)
-class Config:
-    train_manifest: str
-    val_manifest: str
-    workdir: str
-    wandb_name: str
-    wandb_project: str
-    random_seed: int = 1234
-    sample_rate: int = 16000
-    hidden_size: int = 256
-    num_lstm_layers: int = 2
-    num_predicts: int = 12
-    negative_samples: int = 128
-    fully_connected_dim: int = 2048
-    dropout: float = 0.1
-    num_heads: int = 8
-    learning_rate: float = 2e-4
-    scheduler_iters: int = 10
-    window_size: int = 20480
-    batch_size: int = 8
-    num_epochs: int = 100
-    num_workers: int = 4
-    log_interval: int = 1000
-    max_grad_norm: float = 1000
-    allow_overlap: bool = True
-    wandb_mode: Literal["online", "offline", "disabled"] = "offline"
-
-    @property
-    def dir(self) -> Path:
-        return Path(self.workdir).resolve() / self.wandb_project / self.wandb_name
+CHECKPOINT_FILE = "checkpoint.pt"  # Full training state, overwritten. Weights only in `epoch_{n}.pt`
+VAL_SEED_OFFSET = 1  # Validation negatives use their own generator, reset at each evaluation
 
 
 @torch.inference_mode()
-def evaluation(model: CPC, criterion: CPCCriterion, loader: DataLoader) -> tuple[float, float]:
+def evaluation(model: CPC, criterion: InfoNCELoss, loader: StatefulDataLoader, device: torch.device) -> dict:
     model.eval()
-    total_loss, total_accuracy = 0, 0
+    meters = AverageMeters(["loss", "acc"], device=device)
     for past, future in loader:
-        predictions, latent = model(past, future)
-        loss, accuracy = criterion(predictions, latent)
-        total_loss += loss.mean().float().item()
-        total_accuracy += accuracy.mean().item()
+        preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
+        losses, accuracies = criterion(preds, latent)
+        meters.update(loss=losses.mean(), acc=accuracies.mean())
     model.train()
-    return total_loss / len(loader), total_accuracy / len(loader)
+    return meters.pop()
 
 
 def train(cfg: Config) -> None:
-    cfg.dir.mkdir(parents=True, exist_ok=True)
-    device = torch.device("cuda")
-    seed = cfg.random_seed
-    model = CPC(
-        hidden_size=cfg.hidden_size,
-        window_size=cfg.window_size,
-        num_predicts=cfg.num_predicts,
-        num_lstm_layers=cfg.num_lstm_layers,
-        fully_connected_dim=cfg.fully_connected_dim,
-        num_heads=cfg.num_heads,
-        dropout=cfg.dropout,
-    )
-    criterion = ContrastiveLoss(torch.Generator(device=device).manual_seed(seed))
-    optimizer = Adam(model.parameters(), lr=cfg.learning_rate)
-    scheduler = lr_scheduler.LinearLR(optimizer, start_factor=0.1, end_factor=1, total_iters=cfg.scheduler_iters)
-    transform = PitchReverbAugment(random_seed=seed)
-    dataset = AudioSequenceDataset(
-        cfg.train_manifest,
-        window_size=cfg.window_size,
-        transform=transform,
-        allow_overlap=cfg.allow_overlap,
-    )
-    sampler = SameSpeakerBatchSampler(
-        dataset.sequences,
-        seed,
-        batch_size=cfg.batch_size,
-        window_size=cfg.window_size,
-    )
-    loader = DataLoader(dataset, batch_sampler=sampler, num_workers=CONFIG.num_workers)
+    with ExitStack() as stack:
+        cfg.dir.mkdir(parents=True, exist_ok=True)
+        (cfg.dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+        torch.manual_seed(cfg.random_seed)
 
-    print(f"Train duration after splitting: {dataset.duration_in_seconds / 3600:.2f}h")
-    print(f"Train duration after batching: {sampler.duration_in_seconds / 3600:.2f}h")
+        # Model, criterion, optimizer, scheduler, dataloaders
+        model = CPC(cfg.model).to(device)
+        criterion = InfoNCELoss(
+            torch.Generator(device=device).manual_seed(cfg.random_seed),
+            num_predicts=cfg.model.num_predicts,
+            negative_samples=cfg.negative_samples,
+        )
+        val_criterion = InfoNCELoss(
+            torch.Generator(device=device),
+            num_predicts=cfg.model.num_predicts,
+            negative_samples=cfg.negative_samples,
+        )
+        optimizer = Adam(model.parameters(), lr=cfg.learning_rate)
+        scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_ramp_epochs))
+        loader = build_dataloader(
+            cfg.train_manifest,
+            "train",
+            seed=cfg.random_seed,
+            max_offset=cfg.model.window_size // 2 if cfg.random_offset else 0,
+            augment_past=cfg.augment_past,
+            window_size=cfg.model.window_size,
+            batch_size=cfg.batch_size,
+            num_workers=cfg.num_workers,
+        )
+        val_loader = build_dataloader(
+            cfg.val_manifest,
+            "validation",
+            window_size=cfg.model.window_size,
+            batch_size=cfg.batch_size,
+            num_workers=cfg.num_workers,
+        )
+        sampler = loader.batch_sampler
+        assert isinstance(sampler, SameSpeakerBatchSampler)
 
-    if (ckpt := previous_checkpoint(run_dir)) is not None:
-        accelerator.print(f"Resuming from {ckpt}")
-        accelerator.load_state(ckpt)
-        initial_epoch = int(ckpt.stem.removeprefix("epoch_"))
-        step = len(loader) * initial_epoch
-        loader.iteration = initial_epoch
-        loader.batch_sampler.batch_sampler.set_epoch(initial_epoch)
-    else:
-        step, initial_epoch = 0, 0
+        # Resume from checkpoint if it exists
+        epoch, step, batch_index = 0, 0, 0
+        if (ckpt_path := cfg.dir / CHECKPOINT_FILE).is_file():
+            ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
+            model.load_state_dict(ckpt["model"])
+            optimizer.load_state_dict(ckpt["optimizer"])
+            scheduler.load_state_dict(ckpt["scheduler"])
+            criterion.generator.set_state(ckpt["generator"])
+            torch.set_rng_state(ckpt["cpu_rng"])
+            if device.type == "cuda":
+                torch.cuda.set_rng_state(ckpt["cuda_rng"])
+            epoch, step, batch_index = ckpt["epoch"], ckpt["step"], ckpt["batch_index"]
+            if ckpt["loader"] is not None:  # Mid-epoch: skip the batches already seen in this epoch
+                sampler.set_epoch(epoch)
+                loader.load_state_dict(ckpt["loader"])
+            tqdm.write(f"Resuming from {ckpt_path}: epoch {epoch + 1}, step {step}")
 
-    records = Records(
-        ["train/loss_mean", "train/acc_mean"]
-        + ["train/batch_time", "train/data_time", "train/grad_norm", "train/params_norm"]
-        + [f"train/loss_{i}" for i in range(cfg.num_predicts)]
-        + [f"train/acc_{i}" for i in range(cfg.num_predicts)]
-    )
-    pbar = tqdm(total=cfg.num_epochs * len(loader), initial=step)
-    for epoch in range(initial_epoch, cfg.num_epochs):
-        pbar.set_description("Training")
-        model.train()
-        tick = time.perf_counter()
-        for past, future in loader:
-            records["train/data_time"].update(time.perf_counter() - tick)
-            predictions, latent = model(past, future)
-            losses, accuracies = criterion(predictions, latent)
-            losses.sum().backward()
-            if accelerator.sync_gradients:
-                total_norm = accelerator.clip_grad_norm_(model.parameters(), max_norm=CONFIG.max_grad_norm)
-                records["train/grad_norm"].update(total_norm)
-            records["train/params_norm"].update(params_norm(model.parameters()))
-            lr = scheduler.get_lr()[0]
-            optimizer.step()
-            optimizer.zero_grad(set_to_none=True)
-            records["train/loss_mean"].update(losses.detach().mean().item())
-            records["train/acc_mean"].update(accuracies.mean().item())
-            for i, (loss, acc) in enumerate(zip(losses.detach(), accuracies)):
-                records[f"train/loss_{i}"].update(loss.item())
-                records[f"train/acc_{i}"].update(acc.item())
-            records["train/batch_time"].update(time.perf_counter() - tick)
-            step += 1
-            pbar.set_postfix(epoch=epoch, loss=records["train/loss_mean"].avg, acc=records["train/acc_mean"].avg)
-            pbar.update()
-            if step % CONFIG.log_interval == 0:
-                accelerator.log(records.log() | {"epoch": epoch, "train/lr": lr}, step)
-            tick = time.perf_counter()
-        scheduler.step()
-        # Disable safe serialization because of LSTM, otherwise some weights are not saved
-        accelerator.save_state(run_dir / f"epoch_{epoch + 1}", safe_serialization=False)
-        pbar.set_description("Validation ongoing...")
-        val_loss, val_acc = evaluation(model, criterion, val_loader)
-        accelerator.log({"val/loss_mean": val_loss, "val/acc_mean": val_acc, "epoch": epoch}, step)
-    accelerator.end_training()
+        def save_checkpoint(*, mid_epoch: bool) -> None:
+            save_atomic(
+                {
+                    "model": model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "scheduler": scheduler.state_dict(),
+                    "generator": criterion.generator.get_state(),
+                    "cpu_rng": torch.get_rng_state(),
+                    "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None,
+                    "loader": loader.state_dict() if mid_epoch else None,
+                    "epoch": epoch,
+                    "step": step,
+                    "batch_index": batch_index if mid_epoch else 0,
+                },
+                cfg.dir / CHECKPOINT_FILE,
+            )
+
+        tqdm.write(f"Device: {device}. Run dir: {cfg.dir}")
+        train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
+        val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
+        meters = AverageMeters(
+            ["loss", "acc", "grad_norm", "batch_time", "data_time"]
+            + [f"loss_{k}" for k in range(cfg.model.num_predicts)]
+            + [f"acc_{k}" for k in range(cfg.model.num_predicts)],
+            device=device,
+        )
+
+        # Training loop
+        while epoch < cfg.num_epochs:
+            sampler.set_epoch(epoch)
+            with tqdm(total=len(sampler), initial=batch_index, desc=f"Epoch {epoch + 1}/{cfg.num_epochs}") as pbar:
+                for past, future in loader:
+                    preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
+                    losses, accuracies = criterion(preds, latent)
+                    losses.sum().backward()
+                    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
+                    optimizer.step()
+                    optimizer.zero_grad(set_to_none=True)
+                    step += 1
+                    batch_index += 1
+                    losses, accuracies = losses.detach(), accuracies.detach()
+                    meters.update(
+                        loss=losses.mean(),
+                        acc=accuracies.mean(),
+                        grad_norm=grad_norm,
+                        **{f"loss_{k}": losses[k] for k in range(cfg.model.num_predicts)},
+                        **{f"acc_{k}": accuracies[k] for k in range(cfg.model.num_predicts)},
+                    )
+                    pbar.update()
+                    if step % cfg.log_interval == 0:
+                        infos = {"step": step, "epoch": epoch, "lr": scheduler.get_last_lr()[0]} | meters.pop()
+                        infos["params_norm"] = params_norm(model.parameters())
+                        write_jsonl(train_log, infos)
+                        pbar.set_postfix(loss=infos["loss"], acc=infos["acc"])
+                    if step % cfg.save_interval == 0:
+                        save_checkpoint(mid_epoch=True)
+            epoch, batch_index = epoch + 1, 0
+            scheduler.step()
+            val_criterion.generator.manual_seed(cfg.random_seed + VAL_SEED_OFFSET)
+            val_infos = {"step": step, "epoch": epoch} | evaluation(model, val_criterion, val_loader, device)
+            write_jsonl(val_log, val_infos)
+            tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
+            save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
+            save_checkpoint(mid_epoch=False)

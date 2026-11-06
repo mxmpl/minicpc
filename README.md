@@ -1,7 +1,6 @@
 # Faster and simpler Contrastive Predictive Coding for audio
-[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
 
-This repository provides a reimplementation of Constrastive Predictive Coding (CPC) for audio.
+This repository provides a minimal reimplementation of Constrastive Predictive Coding (CPC) for audio.
 The main goal is to provide a simpler and faster implementation to facilitate iteration.
 The original code can be found here: https://github.com/bootphon/CPC3.
 
@@ -11,37 +10,40 @@ Clone this repository and install `fastcpc` via pip:
 ```bash
 git clone https://github.com/mxmpl/fastcpc
 cd fastcpc
-pip install -e .
+pip install -e . # Or `uv sync`
 ```
 
 ## Usage
 
-After installing the package, you have access to the `fastcpc` command with two subcommands:
-- `fastcpc train`: launch training.
-  - If you are on a SLURM cluster, see the [docs](./slurm/README.md) to use it via the [launcher.slurm](./slurm/launcher.slurm) script.
-  - Or launch it with `torchrun`.
-- `fastcpc extract`: extract features with a pretrained model. First step before ABX evaluation.
+Run `python -m fastcpc` with one of two subcommands:
+- `python -m fastcpc train config.toml`: train on a single GPU. Relaunching the same command resumes from the last
+  checkpoint, mid-epoch included.
+- `python -m fastcpc extract model manifest output`: extract features with a pretrained model (fastcpc or CPC3, local
+  path or URL). Run this before ABX evaluation.
 
-The number of options is intentionally limited to keep the code simple.
-If you need other values than the [defaults](./src/fastcpc/config.py), create a JSON file
-specifying your changes and set the `$FASTCPC_CONFIG` environment variable to its path.
+The training configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required. The model
+architecture goes in an optional `[model]` table. See [configs/cpc.toml](./configs/cpc.toml) and the
+[defaults](./src/fastcpc/config.py). The number of options is intentionally limited to keep the code simple.
 
-To load a pretrained model:
+Manifests use the following format: a CSV or JSONL file with columns `fileid`, `path` and `num_samples`
+(`num_frames` is also accepted). The training manifest also needs a `speaker` column.
+
+The working directory contains:
+- `config.json`: the full configuration, including the model configuration under `"model"`.
+- `epoch_{n}.pt`: model weights after each epoch.
+- `checkpoint.pt`: the full training state used to resume. It is overwritten every `save_interval` steps and at the
+  end of each epoch.
+- `train.jsonl` and `val.jsonl`: the logs, one JSON object per line.
+
+Audio is decoded with [torchcodec](https://github.com/meta-pytorch/torchcodec), which requires FFmpeg (versions 4 to 9).
+Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
+
+To load a pretrained model, either a fastcpc checkpoint (with its `config.json` in the same directory) or a CPC3
+checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL:
 ```python
-from fastcpc.model import CPC
+from fastcpc import CPC
 
-model = CPC.from_pretrained("path/to/model")
+model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 ```
 
 A simple script to create the manifest files for training on LibriSpeech can be found in [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
-
----
-
-## Know issues
-
-On some systems, if you install Pytorch via conda, data augmentation will fail when
-applying pitch transformation. This is likely related to [this issue](https://github.com/pytorch/audio/issues/1021)
-and due to multiprocessing incompatibilities between torchaudio and sox.
-But it seems to be working fine when installing Pytorch via pip.
-
-TL;DR: install everything with pip.
