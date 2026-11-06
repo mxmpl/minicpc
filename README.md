@@ -47,3 +47,13 @@ model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 ```
 
 A simple script to create the manifest files for training on LibriSpeech can be found in [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
+
+## Tests
+
+The tests compare fastcpc against the original CPC3 code, included as a git submodule in `tests/CPC3`:
+```bash
+git submodule update --init
+uv run pytest  # Add `-m "not slow"` to skip end-to-end training, `HYPOTHESIS_PROFILE=ci` for more examples
+```
+On macOS with Homebrew FFmpeg, torchcodec only finds the FFmpeg libraries with
+`DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib`.

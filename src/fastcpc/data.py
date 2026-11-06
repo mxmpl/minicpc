@@ -7,9 +7,8 @@ import polars as pl
 import torch
 from more_itertools import chunked
 from torch import Tensor
-from torch.utils.data import Dataset, Sampler
+from torch.utils.data import DataLoader, Dataset, Sampler
 from torchcodec.decoders import AudioDecoder, WavDecoder
-from torchdata.stateful_dataloader import StatefulDataLoader
 
 from .augmentation import PitchReverbAugment
 
@@ -115,7 +114,8 @@ class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
             self.speaker_to_files.setdefault(file["speaker"], []).append(index)
         self.set_epoch(0)
 
-    def set_epoch(self, epoch: int) -> None:
+    def set_epoch(self, epoch: int, start: int = 0) -> None:
+        self.start = start
         rng = np.random.default_rng((self.seed, epoch))
         offset = int(rng.integers(0, self.max_offset, endpoint=True))
         batches = []
@@ -139,7 +139,7 @@ class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
         return len(self) * self.batch_size * self.window_size / SAMPLE_RATE
 
     def __iter__(self) -> Iterator[list[WindowKey]]:
-        return iter(self.batches)
+        return iter(self.batches[self.start :])
 
     def __len__(self) -> int:
         return len(self.batches)
@@ -172,7 +172,7 @@ def build_dataloader(
     seed: int = 0,
     max_offset: int = 0,
     augment_past: bool = False,
-) -> StatefulDataLoader:
+) -> DataLoader:
     files = read_manifest(manifest)
     if split == "train":
         transform = PitchReverbAugment() if augment_past else None
@@ -182,7 +182,7 @@ def build_dataloader(
         sampler = SequentialBatchSampler(files, batch_size, window_size)
     else:
         raise ValueError(f"Unknown split {split!r}, expected 'train' or 'validation'")
-    return StatefulDataLoader(
+    return DataLoader(
         AudioWindowDataset(files, window_size, transform),
         batch_sampler=sampler,
         num_workers=num_workers,

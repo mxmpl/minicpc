@@ -220,10 +220,6 @@ class InfoNCELoss(nn.Module):
         return latent.reshape(-1, dim)[flat_idx].view(batch_size, self.negative_samples, window_size, dim)
 
     def forward(self, predictions: Tensor, latent: Tensor, generator: torch.Generator) -> tuple[Tensor, Tensor]:
-        """Return the loss and accuracy for each of the `num_predicts` future steps.
-
-        Negatives are drawn with `generator` (on the device of `latent`), or the global RNG if None.
-        """
         batch_size, seq_len, _ = latent.shape
         window_size = seq_len - self.num_predicts
         negatives = self.sample_negatives(latent, window_size, generator)

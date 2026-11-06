@@ -12,21 +12,31 @@ dependencies = [
   "torch>=2.11.0",
   "torchaudio>=2.11.1",
   "torchcodec>=0.17.0",
-  "torchdata>=0.11.0",
   "tqdm>=4.67.1",
 ]
 
 [dependency-groups]
 dev = [
+  "hypothesis>=6.170.15",
   "prek>=0.5.10",
+  "pytest>=9.2.0",
 ]
 
 [build-system]
-requires = ["flit_core>=3.2,<4"]
+requires = ["flit_core>=4.2.0,<5"]
 build-backend = "flit_core.buildapi"
+
+[tool.pytest]
+addopts = ["--strict-markers"]
+filterwarnings = ["error"]
+markers = ["slow: end-to-end tests (training, resuming)"]
+norecursedirs = ["*.egg", ".*", "CPC3", "build", "dist", "venv"]
+pythonpath = ["tests", "tests/CPC3"]
+testpaths = ["tests"]
 
 [tool.ruff]
 line-length = 119
+extend-exclude = ["tests/CPC3"]
 
 [tool.ruff.lint]
 preview = true
@@ -42,6 +52,15 @@ select = [
 [tool.ruff.lint.flake8-self]
 extend-ignore-names = ["_foreach_norm"]
 
+[tool.ty.src]
+exclude = ["tests/CPC3"]
+
+[tool.ty.environment]
+extra-paths = ["tests", "tests/CPC3"]
+
 [tool.typos.default.extend-words]
 dout = "dout"
 NCE = "NCE"
+
+[tool.typos.files]
+extend-exclude = ["tests/CPC3"]

@@ -5,7 +5,7 @@ import orjson
 import torch
 from torch.optim import Adam
 from torch.optim.lr_scheduler import LambdaLR
-from torchdata.stateful_dataloader import StatefulDataLoader
+from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from .config import Config
@@ -22,7 +22,7 @@ CHECKPOINT_FILE = "checkpoint.pt"  # Full training state, overwritten. Weights o
 def evaluation(
     model: CPC,
     criterion: InfoNCELoss,
-    loader: StatefulDataLoader,
+    loader: DataLoader,
     device: torch.device,
     seed: int,
 ) -> dict:
@@ -83,9 +83,6 @@ def train(cfg: Config) -> None:
             if device.type == "cuda":
                 torch.cuda.set_rng_state(ckpt["cuda_rng"])
             epoch, step, batch_index = ckpt["epoch"], ckpt["step"], ckpt["batch_index"]
-            if ckpt["loader"] is not None:  # Mid-epoch: skip the batches already seen in this epoch
-                sampler.set_epoch(epoch)
-                loader.load_state_dict(ckpt["loader"])
             tqdm.write(f"Resuming from {ckpt_path}: epoch {epoch + 1}, step {step}")
 
         def save_checkpoint(*, mid_epoch: bool) -> None:
@@ -97,7 +94,6 @@ def train(cfg: Config) -> None:
                     "generator": generator.get_state(),
                     "cpu_rng": torch.get_rng_state(),
                     "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None,
-                    "loader": loader.state_dict() if mid_epoch else None,
                     "epoch": epoch,
                     "step": step,
                     "batch_index": batch_index if mid_epoch else 0,
@@ -117,7 +113,7 @@ def train(cfg: Config) -> None:
 
         # Training loop
         while epoch < cfg.num_epochs:
-            sampler.set_epoch(epoch)
+            sampler.set_epoch(epoch, start=batch_index)  # Mid-epoch resume: skip the batches already seen
             with tqdm(total=len(sampler), initial=batch_index, desc=f"Epoch {epoch + 1}/{cfg.num_epochs}") as pbar:
                 for past, future in loader:
                     preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))

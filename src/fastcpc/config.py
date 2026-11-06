@@ -57,8 +57,14 @@ class Config:
     def dir(self) -> Path:
         return Path(self.workdir).resolve()
 
+    @classmethod
+    def from_dict(cls, data: dict[str, Any]) -> "Config":
+        data = data | {"model": CPCConfig(**data.get("model", {}))}
+        if data.get("max_grad_norm", math.inf) is None:
+            data["max_grad_norm"] = math.inf
+        return cls(**data)
+
 
 def read_config(path: str | PathLike) -> Config:
     """Read a TOML training configuration. The model configuration is in the optional `[model]` table."""
-    data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    return Config(**data | {"model": CPCConfig(**data.get("model", {}))})  # ty: ignore[invalid-argument-type]
+    return Config.from_dict(tomllib.loads(Path(path).read_text(encoding="utf-8")))

@@ -1,0 +1,88 @@
+import dataclasses
+from pathlib import Path
+
+import pytest
+
+from fastcpc.config import Config, CPCConfig, read_config
+
+ROOT = Path(__file__).parents[1]
+
+
+def test_read_config(tmp_path: Path) -> None:
+    path = tmp_path / "cpc.toml"
+    path.write_text(
+        """
+workdir = "run"
+train_manifest = "train.csv"
+val_manifest = "val.csv"
+batch_size = 8
+learning_rate = 1e-3
+
+[model]
+hidden_size = 64
+num_lstm_layers = 1
+""",
+        encoding="utf-8",
+    )
+    cfg = read_config(path)
+    assert cfg == Config(
+        workdir="run",
+        train_manifest="train.csv",
+        val_manifest="val.csv",
+        batch_size=8,
+        learning_rate=1e-3,
+        model=CPCConfig(hidden_size=64, num_lstm_layers=1),
+    )
+    assert cfg.dir.is_absolute()
+    assert cfg.dir.name == "run"
+
+
+def test_read_config_without_model_table(tmp_path: Path) -> None:
+    path = tmp_path / "cpc.toml"
+    path.write_text('workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
+    assert read_config(path).model == CPCConfig()
+
+
+@pytest.mark.parametrize(("table", "key"), [("", "unknown_option"), ("[model]\n", "hidden")])
+def test_read_config_unknown_key(tmp_path: Path, table: str, key: str) -> None:
+    path = tmp_path / "cpc.toml"
+    path.write_text(
+        f'workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n{table}{key} = 1\n', encoding="utf-8"
+    )
+    with pytest.raises(TypeError, match=key):
+        read_config(path)
+
+
+def test_example_config() -> None:
+    cfg = read_config(ROOT / "configs" / "cpc.toml")
+    assert not cfg.augment_past  # No augmentation backend yet
+    assert cfg.model == CPCConfig()
+
+
+def test_recipe_defaults() -> None:
+    """CPC3 recipe: lr 2e-4, ramp over 10 epochs, no clipping, 128 negatives, batch 64 (8 per GPU x 8 GPUs)."""
+    cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
+    assert (cfg.learning_rate, cfg.lr_ramp_epochs, cfg.batch_size, cfg.negative_samples) == (2e-4, 10, 64, 128)
+    assert cfg.max_grad_norm == float("inf")
+    assert cfg.model == CPCConfig(
+        hidden_size=256, window_size=20480, num_predicts=12, num_lstm_layers=2, num_heads=8, dropout=0.1
+    )
+
+
+def test_model_config_from_dict() -> None:
+    model = CPCConfig(hidden_size=32)
+    full = dataclasses.asdict(Config(workdir="w", train_manifest="t", val_manifest="v", model=model))
+    assert CPCConfig.from_dict(full) == model
+    assert CPCConfig.from_dict(dataclasses.asdict(model)) == model
+
+
+def test_config_from_dict() -> None:
+    cfg = Config(workdir="w", train_manifest="t", val_manifest="v", model=CPCConfig(hidden_size=32))
+    assert Config.from_dict(dataclasses.asdict(cfg)) == cfg
+    assert Config.from_dict(dataclasses.asdict(cfg) | {"max_grad_norm": None}) == cfg
+    assert Config.from_dict({"workdir": "w", "train_manifest": "t", "val_manifest": "v"}).model == CPCConfig()
+
+
+def test_frozen() -> None:
+    with pytest.raises(dataclasses.FrozenInstanceError):
+        CPCConfig().hidden_size = 1  # ty: ignore[invalid-assignment]

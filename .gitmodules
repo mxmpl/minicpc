@@ -1,0 +1,3 @@
+[submodule "tests/CPC3"]
+	path = tests/CPC3
+	url = https://github.com/bootphon/CPC3
