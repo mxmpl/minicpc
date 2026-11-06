@@ -18,17 +18,14 @@ def is_url(path: str | PathLike) -> bool:
 
 
 def load_checkpoint(path: str | PathLike) -> dict[str, Any]:
-    """Load a checkpoint on CPU, from a local path or a URL (downloaded once to the torch hub cache)."""
     if not is_url(path):
         return torch.load(path, map_location="cpu", weights_only=True)
     url = str(path)
-    # Prefix the cached file name with a hash of the URL: checkpoints from different runs share names (epoch_10.pt)
     file_name = f"{hashlib.sha256(url.encode()).hexdigest()[:16]}-{Path(urlparse(url).path).name}"
     return load_state_dict_from_url(url, map_location="cpu", weights_only=True, file_name=file_name)
 
 
 def read_sibling_json(path: str | PathLike, name: str) -> dict[str, Any] | None:
-    """Read the JSON file `name` in the same directory as `path` (local path or URL). None if it does not exist."""
     if not is_url(path):
         sibling = Path(path).parent / name
         return json.loads(sibling.read_text(encoding="utf-8")) if sibling.is_file() else None
