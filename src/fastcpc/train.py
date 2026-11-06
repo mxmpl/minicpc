@@ -10,7 +10,8 @@ from tqdm import tqdm
 
 from .config import Config
 from .data import SameSpeakerBatchSampler, build_dataloader
-from .model import CONFIG_FILE, CPC, InfoNCELoss
+from .loss import InfoNCELoss
+from .model import CONFIG_FILE, CPC
 from .utils import AverageMeters, params_norm, save_atomic, write_jsonl
 
 __all__ = ["train"]

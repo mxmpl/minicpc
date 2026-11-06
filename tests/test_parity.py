@@ -13,7 +13,8 @@ from reference import CPC3_DOWNSAMPLING, build_cpc3, cpc3_args, cpc3_predictions
 
 from fastcpc.config import CPCConfig
 from fastcpc.convert import cpc3_to_state_dict
-from fastcpc.model import CPC, ChannelNorm, InfoNCELoss, Predictor
+from fastcpc.loss import InfoNCELoss
+from fastcpc.model import CPC, ChannelNorm, Predictor
 
 ATOL = 1e-10
 

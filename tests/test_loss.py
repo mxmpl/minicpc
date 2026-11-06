@@ -4,8 +4,9 @@ import pytest
 import torch
 from hypothesis import given
 from hypothesis import strategies as st
+from torch import Tensor
 
-from fastcpc.model import InfoNCELoss
+from fastcpc.loss import InfoNCELoss, negative_indices
 
 
 def generator(seed: int = 0) -> torch.Generator:
@@ -20,27 +21,30 @@ def loss_inputs(draw: st.DrawFn) -> tuple[InfoNCELoss, int, int, int]:
     return criterion, draw(st.integers(1, 4)), seq_len, draw(st.integers(0, 2**32 - 1))
 
 
+def sample_negatives(criterion: InfoNCELoss, batch_size: int, seq_len: int, gen: torch.Generator) -> Tensor:
+    """Return (batch_size, negative_samples, window_size) flat indices into a (batch_size * seq_len) latent."""
+    window_size = seq_len - criterion.num_predicts
+    flat_idx = negative_indices(criterion.negative_samples, batch_size, seq_len, window_size, torch.device("cpu"), gen)
+    return flat_idx.view(batch_size, criterion.negative_samples, window_size)
+
+
 @given(loss_inputs())
 def test_negatives_are_from_other_time_steps(inputs: tuple[InfoNCELoss, int, int, int]) -> None:
     """Negatives for the prediction at step t are latents of any sequence of the batch, never at step t."""
     criterion, batch_size, seq_len, seed = inputs
     window_size = seq_len - criterion.num_predicts
-    batch_ids = torch.arange(batch_size).view(-1, 1).expand(-1, seq_len)
-    time_ids = torch.arange(seq_len).view(1, -1).expand(batch_size, -1)
-    latent = torch.stack((batch_ids, time_ids), dim=-1).double()  # latent[b, t] = (b, t)
-    negatives = criterion.sample_negatives(latent, window_size, generator(seed))
-    assert negatives.shape == (batch_size, criterion.negative_samples, window_size, 2)
-    sampled_batch, sampled_time = negatives.long().unbind(-1)
+    negatives = sample_negatives(criterion, batch_size, seq_len, generator(seed))
+    assert negatives.shape == (batch_size, criterion.negative_samples, window_size)
+    sampled_batch, sampled_time = negatives // seq_len, negatives % seq_len
+    assert ((negatives >= 0) & (negatives < batch_size * seq_len)).all()
     assert ((sampled_batch >= 0) & (sampled_batch < batch_size)).all()
-    assert ((sampled_time >= 0) & (sampled_time < seq_len)).all()
     assert (sampled_time != torch.arange(window_size)).all()
 
 
 def test_negatives_cover_batch_and_time() -> None:
     criterion = InfoNCELoss(num_predicts=2, negative_samples=128)
     batch_size, seq_len = 4, 10
-    latent = torch.arange(batch_size * seq_len).double().view(batch_size, seq_len, 1)
-    negatives = criterion.sample_negatives(latent, seq_len - 2, generator()).long()
+    negatives = sample_negatives(criterion, batch_size, seq_len, generator())
     for t in range(seq_len - 2):
         expected = {b * seq_len + s for b in range(batch_size) for s in range(seq_len) if s != t}
         assert set(negatives[:, :, t].flatten().tolist()) == expected

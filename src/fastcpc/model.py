@@ -200,36 +200,3 @@ class CPC(nn.Module):
         if not with_predictor:
             warnings.warn("CPC3 checkpoint has no prediction network: predictor is randomly initialized", stacklevel=2)
         return model
-
-
-class InfoNCELoss(nn.Module):
-    def __init__(self, *, num_predicts: int = 12, negative_samples: int = 128) -> None:
-        super().__init__()
-        self.negative_samples = negative_samples
-        self.num_predicts = num_predicts
-
-    def sample_negatives(self, latent: Tensor, window_size: int, generator: torch.Generator) -> Tensor:
-        """Return (batch_size, negative_samples, window_size, dim) negatives, never at the same time step."""
-        batch_size, seq_len, dim = latent.shape
-        num_draws = self.negative_samples * window_size * batch_size
-        batch_idx = torch.randint(0, batch_size, (num_draws,), device=latent.device, generator=generator)
-        seq_idx = torch.randint(1, seq_len, (num_draws,), device=latent.device, generator=generator)
-        base_idx = torch.arange(window_size, device=latent.device).repeat(batch_size * self.negative_samples)
-        seq_idx = torch.remainder(seq_idx + base_idx, seq_len)
-        flat_idx = seq_idx + batch_idx * seq_len
-        return latent.reshape(-1, dim)[flat_idx].view(batch_size, self.negative_samples, window_size, dim)
-
-    def forward(self, predictions: Tensor, latent: Tensor, generator: torch.Generator) -> tuple[Tensor, Tensor]:
-        batch_size, seq_len, _ = latent.shape
-        window_size = seq_len - self.num_predicts
-        negatives = self.sample_negatives(latent, window_size, generator)
-        target = torch.zeros(batch_size * window_size, dtype=torch.long, device=latent.device)
-        losses, accuracies = [], []
-        for k in range(self.num_predicts):
-            positives = latent[:, k + 1 : k + 1 + window_size].unsqueeze(1)
-            candidates = torch.cat((positives, negatives), dim=1)  # The positive is at index 0
-            logits = (predictions[:, :, k].unsqueeze(1) * candidates).mean(dim=3)
-            logits = logits.permute(0, 2, 1).reshape(-1, logits.size(1))
-            losses.append(F.cross_entropy(logits, target))
-            accuracies.append((logits.argmax(dim=1) == target).float().mean())
-        return torch.stack(losses), torch.stack(accuracies)
