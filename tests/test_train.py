@@ -109,6 +109,23 @@ def test_validation_is_deterministic(cfg: Config) -> None:
     assert all(log["loss"] == val_logs[0]["loss"] and log["acc"] == val_logs[0]["acc"] for log in val_logs)
 
 
+def test_profiler(cfg: Config) -> None:
+    """`profile_step`: a Chrome trace and an operator table of a few steps, once."""
+    train(dataclasses.replace(cfg, profile_step=2))
+    files = sorted(path.name for path in (cfg.dir / "profile").iterdir())
+    step = 2 + 1 + 5  # Skipped, warmup, active
+    assert files == [f"step_{step}.json", f"step_{step}.txt"]
+    assert "Self CPU" in (cfg.dir / "profile" / f"step_{step}.txt").read_text(encoding="utf-8")
+    assert orjson.loads((cfg.dir / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
+
+
+def test_no_profiler_after_profile_step(cfg: Config) -> None:
+    """Resuming after `profile_step` does not profile again."""
+    train(dataclasses.replace(cfg, num_epochs=1))
+    train(dataclasses.replace(cfg, num_epochs=2, profile_step=1))
+    assert not (cfg.dir / "profile").exists()
+
+
 class Interrupted(Exception):
     pass
 

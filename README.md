@@ -41,6 +41,8 @@ Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
 On CUDA, training uses mixed precision (`precision = "auto"`: bf16 if the GPU supports it, else fp16 with gradient
 scaling) and `torch.compile` (`compile = true`). Set `precision = "fp32"` and `compile = false` to train in fp32 as
 CPC3 (TF32 matmuls stay enabled). There is no gradient clipping; the gradient norm is logged.
+Set `profile_step = N` to profile a few training steps after step N with the torch profiler: a Chrome trace (open it
+in [Perfetto](https://ui.perfetto.dev)) and a table of the most expensive operators are written to `workdir/profile`.
 
 Training augments the past with pitch shift + reverb, as in CPC3 (`augment_past`, on by default). This calls the
 [sox](https://sourceforge.net/projects/sox/) command line tool once per window, so `sox` must be on the `PATH` of the

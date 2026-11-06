@@ -13,7 +13,16 @@ from .config import Config
 from .data import SameSpeakerBatchSampler, build_dataloader
 from .loss import InfoNCELoss
 from .model import CONFIG_FILE, CPC
-from .utils import AverageMeters, autocast, autocast_dtype, params_norm, save_atomic, to_device, write_jsonl
+from .utils import (
+    AverageMeters,
+    autocast,
+    autocast_dtype,
+    build_profiler,
+    params_norm,
+    save_atomic,
+    to_device,
+    write_jsonl,
+)
 
 __all__ = ["train"]
 
@@ -129,6 +138,10 @@ def train(cfg: Config) -> None:
             device=device,
         )
 
+        profiler = None
+        if cfg.profile_step is not None and step < cfg.profile_step:
+            profiler = stack.enter_context(build_profiler(cfg.dir, device, cfg.profile_step - step))
+
         # Training loop
         while epoch < cfg.num_epochs:
             sampler.set_epoch(epoch, start=batch_index)  # Mid-epoch resume: skip the batches already seen
@@ -145,6 +158,8 @@ def train(cfg: Config) -> None:
                     optimizer.zero_grad(set_to_none=True)
                     step += 1
                     batch_index += 1
+                    if profiler is not None:
+                        profiler.step()
                     losses, accuracies = losses.detach(), accuracies.detach()
                     if scaler.is_enabled():
                         finite = grad_norm.isfinite()

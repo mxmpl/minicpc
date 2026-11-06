@@ -54,6 +54,7 @@ class Config:
     # Logging and checkpointing (in steps)
     log_interval: int = 1000
     save_interval: int = 5000
+    profile_step: int | None = 1000
 
     def __post_init__(self) -> None:
         if self.precision not in {"auto", "bf16", "fp16", "fp32"}:
