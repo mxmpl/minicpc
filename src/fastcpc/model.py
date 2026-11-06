@@ -90,7 +90,7 @@ class Predictor(nn.Module):
         num_predicts: int,
         seq_len: int,
         dropout: float,
-        fully_connected_dim: float,
+        fully_connected_dim: int,
         num_heads: int,
     ) -> None:
         super().__init__()
@@ -140,7 +140,7 @@ class CPC(nn.Module):
 
     @property
     def downsampling_factor(self) -> int:
-        return math.prod(block.conv.stride[0] for block in self.encoder)
+        return int(math.prod(block.conv.stride[0] for block in self.encoder))  # ty: ignore[not-subscriptable]
 
     def forward(self, past: Tensor, future: Tensor) -> tuple[Tensor, Tensor]:
         assert past.shape[2] == future.shape[2] == self.window_size

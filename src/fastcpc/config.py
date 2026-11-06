@@ -61,4 +61,4 @@ class Config:
 def read_config(path: str | PathLike) -> Config:
     """Read a TOML training configuration. The model configuration is in the optional `[model]` table."""
     data = tomllib.loads(Path(path).read_text(encoding="utf-8"))
-    return Config(**data | {"model": CPCConfig(**data.get("model", {}))})
+    return Config(**data | {"model": CPCConfig(**data.get("model", {}))})  # ty: ignore[invalid-argument-type]

@@ -41,3 +41,10 @@ hooks = [
   { id = "uv-lock" },
   { id = "uv-audit" },
 ]
+
+[[repos]]
+repo = "https://github.com/astral-sh/ty-pre-commit"
+rev = "v0.0.99"
+hooks = [
+  { id = "ty" },
+]

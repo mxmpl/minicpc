@@ -64,7 +64,7 @@ def _strip_module_prefix(state_dict: Mapping[str, Tensor]) -> dict[str, Tensor]:
 def cpc3_config(args: Mapping[str, Any], *, with_predictor: bool = True) -> dict[str, Any]:
     """Map CPC3 arguments to `CPC` keyword arguments. Raise if the architecture is not supported."""
     args = _CPC3_DEFAULTS | dict(args)
-    expected = {"arMode": "LSTM", "normMode": "layerNorm", "encoder_type": "cpc"}
+    expected: dict[str, str | bool] = {"arMode": "LSTM", "normMode": "layerNorm", "encoder_type": "cpc"}
     if with_predictor:
         expected |= {"rnnMode": "transformer", "multihead_rnn": True, "abspos": False}
     errors = [f"{key}={args[key]!r} (expected {value!r})" for key, value in expected.items() if args[key] != value]
