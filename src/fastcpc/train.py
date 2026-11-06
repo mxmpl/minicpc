@@ -183,9 +183,10 @@ def train(cfg: Config) -> None:
                         save_checkpoint(mid_epoch=True)
             epoch, batch_index = epoch + 1, 0
             scheduler.step()
-            val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed, dtype)
-            val_infos = {"step": step, "epoch": epoch} | val_metrics
-            write_jsonl(val_log, val_infos)
-            tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
+            if epoch % cfg.val_interval == 0 or epoch == cfg.num_epochs:
+                val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed, dtype)
+                val_infos = {"step": step, "epoch": epoch} | val_metrics
+                write_jsonl(val_log, val_infos)
+                tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
             save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
             save_checkpoint(mid_epoch=False)

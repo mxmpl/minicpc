@@ -54,11 +54,14 @@ class Config:
     # Logging and checkpointing (in steps)
     log_interval: int = 1000
     save_interval: int = 5000
+    val_interval: int = 5
     profile_step: int | None = 1000
 
     def __post_init__(self) -> None:
         if self.precision not in {"auto", "bf16", "fp16", "fp32"}:
             raise ValueError(f"precision must be auto, bf16, fp16 or fp32, got {self.precision!r}")
+        if self.val_interval < 1:
+            raise ValueError(f"val_interval must be >= 1, got {self.val_interval}")
 
     @property
     def dir(self) -> Path:
