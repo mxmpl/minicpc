@@ -1,4 +1,4 @@
-"""Speed options (SPEEDUP.md): precision resolution, and CUDA-only checks of autocast, GradScaler and compile."""
+"""Speed options (PLAN.md, Phase 5): precision resolution, and CUDA-only checks of autocast, GradScaler and compile."""
 
 import dataclasses
 import math

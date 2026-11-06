@@ -18,7 +18,6 @@ from .utils import (
     autocast,
     autocast_dtype,
     build_profiler,
-    params_norm,
     save_atomic,
     to_device,
     write_jsonl,
@@ -175,7 +174,7 @@ def train(cfg: Config) -> None:
                     pbar.update()
                     if step % cfg.log_interval == 0:
                         infos = {"step": step, "epoch": epoch, "lr": scheduler.get_last_lr()[0]} | meters.pop()
-                        infos["params_norm"] = params_norm(model.parameters())
+                        infos["params_norm"] = get_total_norm(model.parameters()).item()
                         if scaler.is_enabled():
                             infos["grad_scale"] = scaler.get_scale()
                         write_jsonl(train_log, infos)

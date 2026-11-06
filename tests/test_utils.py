@@ -10,9 +10,7 @@ from hypothesis import strategies as st
 
 from fastcpc.utils import (
     AverageMeters,
-    NonFiniteError,
     is_url,
-    params_norm,
     read_sibling_json,
     save_atomic,
     write_jsonl,
@@ -56,27 +54,6 @@ def test_write_jsonl() -> None:
         {"step": 1, "loss": 0.5},
         {"step": 2, "loss": 0.25},
     ]
-
-
-@given(
-    shapes=st.lists(st.lists(st.integers(1, 5), min_size=1, max_size=3), min_size=1, max_size=5),
-    norm_type=st.sampled_from([1.0, 2.0, 3.0]),
-    seed=st.integers(0, 2**32 - 1),
-)
-def test_params_norm(shapes: list[list[int]], norm_type: float, seed: int) -> None:
-    generator = torch.Generator().manual_seed(seed)
-    params = [torch.randn(shape, generator=generator, dtype=torch.float64) for shape in shapes]
-    expected = torch.linalg.vector_norm(torch.cat([p.flatten() for p in params]), norm_type).item()
-    assert params_norm(params, norm_type) == pytest.approx(expected, rel=1e-12)
-    assert params_norm(params[0], norm_type) == pytest.approx(torch.linalg.vector_norm(params[0], norm_type).item())
-
-
-@pytest.mark.parametrize("value", [float("nan"), float("inf")])
-def test_params_norm_non_finite(value: float) -> None:
-    params = [torch.ones(3), torch.tensor([value])]
-    with pytest.raises(NonFiniteError):
-        params_norm(params, error_if_nonfinite=True)
-    params_norm(params)
 
 
 @given(values=st.lists(st.floats(-1e3, 1e3), min_size=1, max_size=20))

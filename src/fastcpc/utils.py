@@ -68,23 +68,6 @@ def to_device(batch: Iterable[Tensor], device: torch.device) -> list[Tensor]:
     return [x.to(device, non_blocking=True) for x in batch]
 
 
-class NonFiniteError(Exception):
-    """Non finite values were found."""
-
-
-def params_norm(
-    params: torch.Tensor | Iterable[torch.Tensor],
-    norm_type: float = 2.0,
-    *,
-    error_if_nonfinite: bool = False,
-) -> float:
-    params = (params,) if isinstance(params, torch.Tensor) else tuple(params)
-    total_norm = torch.linalg.norm(torch.stack(torch._foreach_norm(params, norm_type)), norm_type)
-    if error_if_nonfinite and torch.logical_or(total_norm.isnan(), total_norm.isinf()):
-        raise NonFiniteError
-    return total_norm.item()
-
-
 class AverageMeter:
     """Compute and store the average and current value."""
 
