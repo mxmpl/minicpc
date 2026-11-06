@@ -13,7 +13,6 @@ import orjson
 import torch
 from torch import Tensor
 from torch.hub import load_state_dict_from_url
-from tqdm import tqdm
 
 
 def is_url(path: str | PathLike) -> bool:
@@ -142,13 +141,11 @@ def build_profiler(run_dir: Path, device: torch.device, start: int, num_steps: i
     def on_trace_ready(prof: torch.profiler.profile) -> None:
         out = run_dir / "profile"
         out.mkdir(parents=True, exist_ok=True)
-        name = f"step_{prof.step_num}"
-        prof.export_chrome_trace(str(out / f"{name}.json"))
-        sort_by = "self_cuda_time_total" if device.type == "cuda" else "self_cpu_time_total"
-        (out / f"{name}.txt").write_text(prof.key_averages().table(sort_by=sort_by, row_limit=50), encoding="utf-8")
-        tqdm.write(f"Profile of {num_steps} steps written to {out / name}.{{json,txt}}")
+        prof.export_chrome_trace(str(out / f"step_{prof.step_num}.json"))
 
-    schedule = torch.profiler.schedule(skip_first=start, wait=0, warmup=1, active=num_steps, repeat=1)
     return torch.profiler.profile(
-        activities=activities, schedule=schedule, on_trace_ready=on_trace_ready, record_shapes=True
+        activities=activities,
+        schedule=torch.profiler.schedule(skip_first=start, wait=0, warmup=1, active=num_steps, repeat=1),
+        on_trace_ready=on_trace_ready,
+        record_shapes=True,
     )
