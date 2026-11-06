@@ -1,6 +1,7 @@
 import hashlib
 import json
 from collections.abc import Iterable
+from contextlib import AbstractContextManager, nullcontext
 from os import PathLike
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -10,6 +11,7 @@ from urllib.request import urlopen
 
 import orjson
 import torch
+from torch import Tensor
 from torch.hub import load_state_dict_from_url
 
 
@@ -49,6 +51,23 @@ def write_jsonl(file: BinaryIO, infos: dict[str, Any]) -> None:
     file.flush()
 
 
+def autocast_dtype(precision: str, device: torch.device) -> torch.dtype | None:
+    if device.type != "cuda" or precision == "fp32":
+        return None
+    if precision == "auto":
+        return torch.bfloat16 if torch.cuda.is_bf16_supported(including_emulation=False) else torch.float16
+    return {"bf16": torch.bfloat16, "fp16": torch.float16}[precision]
+
+
+def autocast(device: torch.device, dtype: torch.dtype | None) -> AbstractContextManager:
+    return nullcontext() if dtype is None else torch.autocast(device.type, dtype=dtype)
+
+
+def to_device(batch: Iterable[Tensor], device: torch.device) -> list[Tensor]:
+    """(past, future), or (window,) without augmentation: the model then encodes it once."""
+    return [x.to(device, non_blocking=True) for x in batch]
+
+
 class NonFiniteError(Exception):
     """Non finite values were found."""
 
@@ -78,7 +97,7 @@ class AverageMeter:
         self.sum = torch.zeros((), device=self.device, dtype=self.dtype)
         self.count = torch.zeros((), device=self.device, dtype=torch.long)
 
-    def update(self, val: torch.Tensor, n: int = 1) -> None:
+    def update(self, val: torch.Tensor, n: int | torch.Tensor = 1) -> None:
         self.sum += val * n
         self.count += n
 

@@ -87,10 +87,10 @@ def test_train(cfg: Config) -> None:
     assert_same_state_dicts(CPC.from_pretrained(run / CHECKPOINT_FILE).state_dict(), final)
 
 
-@pytest.mark.parametrize("max_grad_norm", [float("inf"), 1.5])
-def test_saved_config(cfg: Config, max_grad_norm: float) -> None:
-    """config.json round trip, including the default `max_grad_norm = inf`, which JSON writes as null."""
-    cfg = dataclasses.replace(cfg, num_epochs=1, max_grad_norm=max_grad_norm)
+@pytest.mark.parametrize("precision", ["auto", "fp16"])
+def test_saved_config(cfg: Config, precision: str) -> None:
+    """config.json round trip."""
+    cfg = dataclasses.replace(cfg, num_epochs=1, precision=precision, compile=False)
     train(cfg)
     assert Config.from_dict(json.loads((cfg.dir / CONFIG_FILE).read_text(encoding="utf-8"))) == cfg
 
@@ -107,12 +107,6 @@ def test_validation_is_deterministic(cfg: Config) -> None:
     train(dataclasses.replace(cfg, learning_rate=0.0))
     val_logs = read_jsonl(cfg.dir / "val.jsonl")
     assert all(log["loss"] == val_logs[0]["loss"] and log["acc"] == val_logs[0]["acc"] for log in val_logs)
-
-
-def test_gradient_clipping(cfg: Config) -> None:
-    """The logged norm is the norm before clipping."""
-    train(dataclasses.replace(cfg, max_grad_norm=1e-6, num_epochs=1))
-    assert all(log["grad_norm"] > 1e-6 for log in read_jsonl(cfg.dir / "train.jsonl"))
 
 
 class Interrupted(Exception):

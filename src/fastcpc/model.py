@@ -142,10 +142,14 @@ class CPC(nn.Module):
     def downsampling_factor(self) -> int:
         return int(math.prod(block.conv.stride[0] for block in self.encoder))  # ty: ignore[not-subscriptable]
 
-    def forward(self, past: Tensor, future: Tensor) -> tuple[Tensor, Tensor]:
-        assert past.shape[2] == future.shape[2] == self.window_size
-        latent = self.encoder(torch.cat((past, future), dim=0)).permute(0, 2, 1)
-        latent_past, latent_future = torch.tensor_split(latent, 2, dim=0)
+    def forward(self, past: Tensor, future: Tensor | None = None) -> tuple[Tensor, Tensor]:
+        if future is None:
+            assert past.shape[2] == self.window_size
+            latent_past = latent_future = self.encoder(past).permute(0, 2, 1)
+        else:
+            assert past.shape[2] == future.shape[2] == self.window_size
+            latent = self.encoder(torch.cat((past, future), dim=0)).permute(0, 2, 1)
+            latent_past, latent_future = torch.tensor_split(latent, 2, dim=0)
         contextual_past, _ = self.auto_regressive(latent_past)
         predictions = self.predictor(contextual_past[:, : -self.predictor.num_predicts])
         return predictions, latent_future

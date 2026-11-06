@@ -3,6 +3,7 @@ from contextlib import ExitStack
 
 import orjson
 import torch
+from torch.nn.utils import get_total_norm
 from torch.optim import Adam
 from torch.optim.lr_scheduler import LambdaLR
 from torch.utils.data import DataLoader
@@ -12,7 +13,7 @@ from .config import Config
 from .data import SameSpeakerBatchSampler, build_dataloader
 from .loss import InfoNCELoss
 from .model import CONFIG_FILE, CPC
-from .utils import AverageMeters, params_norm, save_atomic, write_jsonl
+from .utils import AverageMeters, autocast, autocast_dtype, params_norm, save_atomic, to_device, write_jsonl
 
 __all__ = ["train"]
 
@@ -26,14 +27,16 @@ def evaluation(
     loader: DataLoader,
     device: torch.device,
     seed: int,
+    dtype: torch.dtype | None = None,
 ) -> dict:
     """Validation metrics. Negatives come from a fresh generator, so every evaluation draws the same ones."""
     model.eval()
     generator = torch.Generator(device).manual_seed(seed)
     meters = AverageMeters(["loss", "acc"], device=device)
-    for past, future in loader:
-        preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
-        losses, accuracies = criterion(preds, latent, generator)
+    for batch in loader:
+        with autocast(device, dtype):
+            preds, latent = model(*to_device(batch, device))
+        losses, accuracies = criterion(preds.float(), latent.float(), generator)
         meters.update(loss=losses.mean(), acc=accuracies.mean())
     model.train()
     return meters.pop()
@@ -45,13 +48,22 @@ def train(cfg: Config) -> None:
         (cfg.dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         torch.manual_seed(cfg.random_seed)
+        if device.type == "cuda":
+            torch.backends.cudnn.benchmark = True
+            torch.set_float32_matmul_precision("high")
+        dtype = autocast_dtype(cfg.precision, device)
 
         # Model, criterion, optimizer, scheduler, dataloaders
         model = CPC(cfg.model).to(device)
         criterion = InfoNCELoss(num_predicts=cfg.model.num_predicts, negative_samples=cfg.negative_samples)
+        if cfg.compile and device.type == "cuda":
+            model.encoder.compile()
+            model.predictor.compile()
+            criterion.compile()
         generator = torch.Generator(device).manual_seed(cfg.random_seed)  # Training negatives
-        optimizer = Adam(model.parameters(), lr=cfg.learning_rate)
+        optimizer = Adam(model.parameters(), lr=cfg.learning_rate, fused=True if device.type == "cuda" else None)
         scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_ramp_epochs))
+        scaler = torch.GradScaler(device.type, enabled=dtype == torch.float16)
         loader = build_dataloader(
             cfg.train_manifest,
             "train",
@@ -79,6 +91,8 @@ def train(cfg: Config) -> None:
             model.load_state_dict(ckpt["model"])
             optimizer.load_state_dict(ckpt["optimizer"])
             scheduler.load_state_dict(ckpt["scheduler"])
+            if scaler.is_enabled() and ckpt.get("scaler"):
+                scaler.load_state_dict(ckpt["scaler"])
             generator.set_state(ckpt["generator"])
             torch.set_rng_state(ckpt["cpu_rng"])
             if device.type == "cuda":
@@ -92,6 +106,7 @@ def train(cfg: Config) -> None:
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(),
+                    "scaler": scaler.state_dict(),
                     "generator": generator.get_state(),
                     "cpu_rng": torch.get_rng_state(),
                     "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None,
@@ -102,7 +117,9 @@ def train(cfg: Config) -> None:
                 cfg.dir / CHECKPOINT_FILE,
             )
 
-        tqdm.write(f"Device: {device}. Run dir: {cfg.dir}")
+        precision = "fp32" if dtype is None else str(dtype).removeprefix("torch.")
+        compiled = cfg.compile and device.type == "cuda"
+        tqdm.write(f"Device: {device}, precision: {precision}, compiled: {compiled}. Run dir: {cfg.dir}")
         train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
         val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
         meters = AverageMeters(
@@ -116,20 +133,27 @@ def train(cfg: Config) -> None:
         while epoch < cfg.num_epochs:
             sampler.set_epoch(epoch, start=batch_index)  # Mid-epoch resume: skip the batches already seen
             with tqdm(total=len(sampler), initial=batch_index, desc=f"Epoch {epoch + 1}/{cfg.num_epochs}") as pbar:
-                for past, future in loader:
-                    preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
-                    losses, accuracies = criterion(preds, latent, generator)
-                    losses.sum().backward()
-                    grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
-                    optimizer.step()
+                for batch in loader:
+                    with autocast(device, dtype):
+                        preds, latent = model(*to_device(batch, device))
+                    losses, accuracies = criterion(preds.float(), latent.float(), generator)
+                    scaler.scale(losses.sum()).backward()
+                    scaler.unscale_(optimizer)
+                    grad_norm = get_total_norm([p.grad for p in model.parameters() if p.grad is not None])
+                    scaler.step(optimizer)
+                    scaler.update()
                     optimizer.zero_grad(set_to_none=True)
                     step += 1
                     batch_index += 1
                     losses, accuracies = losses.detach(), accuracies.detach()
+                    if scaler.is_enabled():
+                        finite = grad_norm.isfinite()
+                        meters["grad_norm"].update(torch.where(finite, grad_norm, 0.0), n=finite)
+                    else:
+                        meters["grad_norm"].update(grad_norm)
                     meters.update(
                         loss=losses.mean(),
                         acc=accuracies.mean(),
-                        grad_norm=grad_norm,
                         **{f"loss_{k}": losses[k] for k in range(cfg.model.num_predicts)},
                         **{f"acc_{k}": accuracies[k] for k in range(cfg.model.num_predicts)},
                     )
@@ -137,13 +161,15 @@ def train(cfg: Config) -> None:
                     if step % cfg.log_interval == 0:
                         infos = {"step": step, "epoch": epoch, "lr": scheduler.get_last_lr()[0]} | meters.pop()
                         infos["params_norm"] = params_norm(model.parameters())
+                        if scaler.is_enabled():
+                            infos["grad_scale"] = scaler.get_scale()
                         write_jsonl(train_log, infos)
                         pbar.set_postfix(loss=infos["loss"], acc=infos["acc"])
                     if step % cfg.save_interval == 0:
                         save_checkpoint(mid_epoch=True)
             epoch, batch_index = epoch + 1, 0
             scheduler.step()
-            val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed)
+            val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed, dtype)
             val_infos = {"step": step, "epoch": epoch} | val_metrics
             write_jsonl(val_log, val_infos)
             tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")

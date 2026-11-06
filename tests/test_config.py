@@ -63,7 +63,7 @@ def test_recipe_defaults() -> None:
     """CPC3 recipe: lr 2e-4, ramp over 10 epochs, no clipping, 128 negatives, batch 64 (8 per GPU x 8 GPUs)."""
     cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
     assert (cfg.learning_rate, cfg.lr_ramp_epochs, cfg.batch_size, cfg.negative_samples) == (2e-4, 10, 64, 128)
-    assert cfg.max_grad_norm == float("inf")
+    assert not hasattr(cfg, "max_grad_norm")  # No clipping at all, the norm is only logged
     assert cfg.model == CPCConfig(
         hidden_size=256, window_size=20480, num_predicts=12, num_lstm_layers=2, num_heads=8, dropout=0.1
     )
@@ -79,8 +79,25 @@ def test_model_config_from_dict() -> None:
 def test_config_from_dict() -> None:
     cfg = Config(workdir="w", train_manifest="t", val_manifest="v", model=CPCConfig(hidden_size=32))
     assert Config.from_dict(dataclasses.asdict(cfg)) == cfg
-    assert Config.from_dict(dataclasses.asdict(cfg) | {"max_grad_norm": None}) == cfg
     assert Config.from_dict({"workdir": "w", "train_manifest": "t", "val_manifest": "v"}).model == CPCConfig()
+
+
+def test_speed_defaults() -> None:
+    cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
+    assert (cfg.precision, cfg.compile) == ("auto", True)
+
+
+def test_invalid_precision() -> None:
+    with pytest.raises(ValueError, match="precision"):
+        Config(workdir="w", train_manifest="t", val_manifest="v", precision="fp8")  # ty: ignore[invalid-argument-type]
+
+
+def test_max_grad_norm_is_rejected(tmp_path: Path) -> None:
+    """Gradient clipping was removed: old configurations fail loudly instead of silently not clipping."""
+    path = tmp_path / "cpc.toml"
+    path.write_text('workdir = "w"\ntrain_manifest = "t"\nval_manifest = "v"\nmax_grad_norm = 1.0\n', encoding="utf-8")
+    with pytest.raises(TypeError, match="max_grad_norm"):
+        read_config(path)
 
 
 def test_frozen() -> None:

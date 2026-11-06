@@ -32,14 +32,21 @@ class InfoNCELoss(nn.Module):
         batch_size, seq_len, dim = latent.shape
         window_size = seq_len - self.num_predicts
         flat_idx = negative_indices(self.negative_samples, batch_size, seq_len, window_size, latent.device, generator)
-        negatives = latent.reshape(-1, dim)[flat_idx].view(batch_size, self.negative_samples, window_size, dim)
-        target = torch.zeros(batch_size * window_size, dtype=torch.long, device=latent.device)
-        losses, accuracies = [], []
-        for k in range(self.num_predicts):
-            positives = latent[:, k + 1 : k + 1 + window_size].unsqueeze(1)
-            candidates = torch.cat((positives, negatives), dim=1)  # The positive is at index 0
-            logits = (predictions[:, :, k].unsqueeze(1) * candidates).mean(dim=3)
-            logits = logits.permute(0, 2, 1).reshape(-1, logits.size(1))
-            losses.append(F.cross_entropy(logits, target))
-            accuracies.append((logits.argmax(dim=1) == target).float().mean())
-        return torch.stack(losses), torch.stack(accuracies)
+        flat_idx = flat_idx.view(batch_size, self.negative_samples, window_size).transpose(1, 2)  # (B, W, N)
+        negatives = latent.reshape(-1, dim)[flat_idx]  # (B, W, N, D)
+        positives = latent[:, 1:].unfold(1, self.num_predicts, 1).transpose(2, 3)  # (B, W, K, D)
+        positive_logits = (predictions * positives).sum(dim=-1, keepdim=True)  # (B, W, K, 1)
+        negative_logits = predictions @ negatives.transpose(2, 3)  # (B, W, K, N)
+        logits = torch.cat((positive_logits, negative_logits), dim=-1) / dim  # The positive is at index 0
+        target = torch.zeros(logits.numel() // logits.size(-1), dtype=torch.long, device=latent.device)
+        losses = F.cross_entropy(logits.flatten(0, 2), target, reduction="none").view(logits.shape[:-1])
+        return losses.mean(dim=(0, 1)), self.accuracies(logits.detach(), flat_idx)
+
+    def accuracies(self, logits: Tensor, flat_idx: Tensor) -> Tensor:
+        batch_size, window_size, num_predicts, _ = logits.shape
+        seq_len = window_size + num_predicts
+        steps = torch.arange(window_size, device=logits.device).unsqueeze(1) + torch.arange(1, num_predicts + 1)
+        positive_idx = torch.arange(batch_size, device=logits.device).view(-1, 1, 1) * seq_len + steps  # (B, W, K)
+        is_positive = flat_idx.unsqueeze(2) == positive_idx.unsqueeze(3)  # (B, W, K, N)
+        best_negative = logits[..., 1:].masked_fill(is_positive, -torch.inf).amax(dim=-1)
+        return (logits[..., 0] >= best_negative).float().mean(dim=(0, 1))

@@ -38,6 +38,10 @@ The working directory contains:
 Audio is decoded with [torchcodec](https://github.com/meta-pytorch/torchcodec), which requires FFmpeg (versions 4 to 9).
 Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
 
+On CUDA, training uses mixed precision (`precision = "auto"`: bf16 if the GPU supports it, else fp16 with gradient
+scaling) and `torch.compile` (`compile = true`). Set `precision = "fp32"` and `compile = false` to train in fp32 as
+CPC3 (TF32 matmuls stay enabled). There is no gradient clipping; the gradient norm is logged.
+
 Training augments the past with pitch shift + reverb, as in CPC3 (`augment_past`, on by default). This calls the
 [sox](https://sourceforge.net/projects/sox/) command line tool once per window, so `sox` must be on the `PATH` of the
 training job. Use about as many data loading workers as physical CPU cores.

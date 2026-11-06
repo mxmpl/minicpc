@@ -87,6 +87,19 @@ def test_past_and_future_are_separate(tiny_config: CPCConfig) -> None:
         assert not torch.allclose(predictions, other_predictions)
 
 
+def test_encode_once(tiny_config: CPCConfig) -> None:
+    """Without a separate future, the past is encoded once and used as the future: same as model(x, x)."""
+    model = CPC(tiny_config).double().eval()
+    x = torch.randn(3, 1, tiny_config.window_size, dtype=torch.float64)
+    with torch.no_grad():
+        predictions, latent = model(x)
+        expected_predictions, expected_latent = model(x, x)
+    torch.testing.assert_close(predictions, expected_predictions, atol=1e-12, rtol=0)
+    torch.testing.assert_close(latent, expected_latent, atol=1e-12, rtol=0)
+    with pytest.raises(AssertionError):
+        model(torch.randn(1, 1, tiny_config.window_size + 160))
+
+
 def test_batch_independence(tiny_config: CPCConfig) -> None:
     model = CPC(tiny_config).eval()
     x = torch.randn(3, 1, tiny_config.window_size)

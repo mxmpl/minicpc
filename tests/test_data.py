@@ -249,16 +249,15 @@ def test_sequential_batches(lengths: list[int], batch_size: int, window_size: in
 def test_dataset(make_corpus: MakeCorpus) -> None:
     files = read_manifest(make_corpus({"s": [5000]}))
     clean = AudioWindowDataset(files, 1000)
-    past, future = clean[0, 1234, 0]
-    assert past is future
-    assert torch.equal(past, load_audio(files[0]["path"])[:, 1234:2234])
+    (window,) = clean[0, 1234, 0]  # Without augmentation, a single window (encoded once for past and future)
+    assert torch.equal(window, load_audio(files[0]["path"])[:, 1234:2234])
 
     def transform(waveform: torch.Tensor, generator: torch.Generator) -> torch.Tensor:
         return waveform + torch.rand((), generator=generator)
 
     augmented = AudioWindowDataset(files, 1000, transform)
     past, future = augmented[0, 1234, 42]
-    assert torch.equal(future, clean[0, 1234, 0][1])
+    assert torch.equal(future, window)
     assert torch.equal(past, augmented[0, 1234, 42][0])  # The transform is seeded by the key
     assert not torch.equal(past, augmented[0, 1234, 43][0])
 
@@ -274,10 +273,9 @@ def test_build_train_dataloader(make_corpus: MakeCorpus, num_workers: int) -> No
     files = read_manifest(manifest)
     batches = list(loader)
     assert len(batches) == len(sampler) > 0
-    for (past, future), keys in zip(batches, sampler.batches, strict=True):
-        assert past.shape == future.shape == (4, 1, 1000)
-        assert torch.equal(past, future)
-        for window, (index, start, _) in zip(past, keys, strict=True):
+    for (windows,), keys in zip(batches, sampler.batches, strict=True):
+        assert windows.shape == (4, 1, 1000)
+        for window, (index, start, _) in zip(windows, keys, strict=True):
             assert torch.equal(window, load_audio(files[index]["path"], start, 1000))
 
 

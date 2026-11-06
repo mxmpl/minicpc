@@ -1,9 +1,8 @@
 import dataclasses
-import math
 import tomllib
 from os import PathLike
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 __all__ = ["CPCConfig", "Config", "read_config"]
 
@@ -40,18 +39,25 @@ class Config:
     # Optimization
     learning_rate: float = 2e-4
     lr_ramp_epochs: int = 10  # LR is multiplied by min(1, (epoch + 1) / lr_ramp_epochs), as in CPC3
-    max_grad_norm: float = math.inf  # No clipping in CPC3, the norm is still logged
     batch_size: int = 64
     num_epochs: int = 200
 
+    # Speed (CUDA only, ignored on CPU)
+    precision: Literal["auto", "bf16", "fp16", "fp32"] = "auto"
+    compile: bool = True
+
     # Data
-    augment_past: bool = True
+    augment_past: bool = False
     random_offset: bool = True  # Shift all training windows by a random offset in [0, window_size // 2] each epoch
     num_workers: int = 8
 
     # Logging and checkpointing (in steps)
     log_interval: int = 1000
     save_interval: int = 5000
+
+    def __post_init__(self) -> None:
+        if self.precision not in {"auto", "bf16", "fp16", "fp32"}:
+            raise ValueError(f"precision must be auto, bf16, fp16 or fp32, got {self.precision!r}")
 
     @property
     def dir(self) -> Path:
@@ -60,8 +66,6 @@ class Config:
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
         data = data | {"model": CPCConfig(**data.get("model", {}))}
-        if data.get("max_grad_norm", math.inf) is None:
-            data["max_grad_norm"] = math.inf
         return cls(**data)
 
 
