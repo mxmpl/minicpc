@@ -16,16 +16,23 @@ from .utils import AverageMeters, params_norm, save_atomic, write_jsonl
 __all__ = ["train"]
 
 CHECKPOINT_FILE = "checkpoint.pt"  # Full training state, overwritten. Weights only in `epoch_{n}.pt`
-VAL_SEED_OFFSET = 1  # Validation negatives use their own generator, reset at each evaluation
 
 
 @torch.inference_mode()
-def evaluation(model: CPC, criterion: InfoNCELoss, loader: StatefulDataLoader, device: torch.device) -> dict:
+def evaluation(
+    model: CPC,
+    criterion: InfoNCELoss,
+    loader: StatefulDataLoader,
+    device: torch.device,
+    seed: int,
+) -> dict:
+    """Validation metrics. Negatives come from a fresh generator, so every evaluation draws the same ones."""
     model.eval()
+    generator = torch.Generator(device).manual_seed(seed)
     meters = AverageMeters(["loss", "acc"], device=device)
     for past, future in loader:
         preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
-        losses, accuracies = criterion(preds, latent)
+        losses, accuracies = criterion(preds, latent, generator)
         meters.update(loss=losses.mean(), acc=accuracies.mean())
     model.train()
     return meters.pop()
@@ -40,16 +47,8 @@ def train(cfg: Config) -> None:
 
         # Model, criterion, optimizer, scheduler, dataloaders
         model = CPC(cfg.model).to(device)
-        criterion = InfoNCELoss(
-            torch.Generator(device=device).manual_seed(cfg.random_seed),
-            num_predicts=cfg.model.num_predicts,
-            negative_samples=cfg.negative_samples,
-        )
-        val_criterion = InfoNCELoss(
-            torch.Generator(device=device),
-            num_predicts=cfg.model.num_predicts,
-            negative_samples=cfg.negative_samples,
-        )
+        criterion = InfoNCELoss(num_predicts=cfg.model.num_predicts, negative_samples=cfg.negative_samples)
+        generator = torch.Generator(device).manual_seed(cfg.random_seed)  # Training negatives
         optimizer = Adam(model.parameters(), lr=cfg.learning_rate)
         scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_ramp_epochs))
         loader = build_dataloader(
@@ -79,7 +78,7 @@ def train(cfg: Config) -> None:
             model.load_state_dict(ckpt["model"])
             optimizer.load_state_dict(ckpt["optimizer"])
             scheduler.load_state_dict(ckpt["scheduler"])
-            criterion.generator.set_state(ckpt["generator"])
+            generator.set_state(ckpt["generator"])
             torch.set_rng_state(ckpt["cpu_rng"])
             if device.type == "cuda":
                 torch.cuda.set_rng_state(ckpt["cuda_rng"])
@@ -95,7 +94,7 @@ def train(cfg: Config) -> None:
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(),
-                    "generator": criterion.generator.get_state(),
+                    "generator": generator.get_state(),
                     "cpu_rng": torch.get_rng_state(),
                     "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None,
                     "loader": loader.state_dict() if mid_epoch else None,
@@ -122,7 +121,7 @@ def train(cfg: Config) -> None:
             with tqdm(total=len(sampler), initial=batch_index, desc=f"Epoch {epoch + 1}/{cfg.num_epochs}") as pbar:
                 for past, future in loader:
                     preds, latent = model(past.to(device, non_blocking=True), future.to(device, non_blocking=True))
-                    losses, accuracies = criterion(preds, latent)
+                    losses, accuracies = criterion(preds, latent, generator)
                     losses.sum().backward()
                     grad_norm = torch.nn.utils.clip_grad_norm_(model.parameters(), cfg.max_grad_norm)
                     optimizer.step()
@@ -147,8 +146,8 @@ def train(cfg: Config) -> None:
                         save_checkpoint(mid_epoch=True)
             epoch, batch_index = epoch + 1, 0
             scheduler.step()
-            val_criterion.generator.manual_seed(cfg.random_seed + VAL_SEED_OFFSET)
-            val_infos = {"step": step, "epoch": epoch} | evaluation(model, val_criterion, val_loader, device)
+            val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed)
+            val_infos = {"step": step, "epoch": epoch} | val_metrics
             write_jsonl(val_log, val_infos)
             tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
             save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
