@@ -110,7 +110,7 @@ def train(cfg: Config) -> None:
         train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
         val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
         meters = AverageMeters(
-            ["loss", "acc", "grad_norm", "batch_time", "data_time"]
+            ["loss", "acc", "grad_norm"]
             + [f"loss_{k}" for k in range(cfg.model.num_predicts)]
             + [f"acc_{k}" for k in range(cfg.model.num_predicts)],
             device=device,
