@@ -1,6 +1,11 @@
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
+from torch.utils._triton import has_triton
+
+HAS_TRITON = has_triton()
+if HAS_TRITON:
+    from .kernels import negative_logits as triton_negative_logits
 
 __all__ = ["InfoNCELoss"]
 
@@ -22,6 +27,23 @@ def negative_indices(
     return seq_idx + batch_idx * seq_len
 
 
+def negative_logits(predictions: Tensor, latent: Tensor, flat_idx: Tensor) -> Tensor:
+    """(B, W, K, D) predictions, (B * T, D) latents, (B, W, N) row indices -> (B, W, K, N) logits."""
+    if (
+        HAS_TRITON
+        and latent.is_cuda
+        and predictions.dtype == latent.dtype == torch.float32
+        and not torch.are_deterministic_algorithms_enabled()
+    ):
+        return triton_negative_logits(
+            predictions.contiguous(),
+            latent.contiguous(),
+            flat_idx.contiguous(),
+            torch.backends.cuda.matmul.allow_tf32,
+        )
+    return predictions @ latent[flat_idx].transpose(2, 3)
+
+
 class InfoNCELoss(nn.Module):
     def __init__(self, *, num_predicts: int = 12, negative_samples: int = 128) -> None:
         super().__init__()
@@ -33,11 +55,10 @@ class InfoNCELoss(nn.Module):
         window_size = seq_len - self.num_predicts
         flat_idx = negative_indices(self.negative_samples, batch_size, seq_len, window_size, latent.device, generator)
         flat_idx = flat_idx.view(batch_size, self.negative_samples, window_size).transpose(1, 2)  # (B, W, N)
-        negatives = latent.reshape(-1, dim)[flat_idx]  # (B, W, N, D)
         positives = latent[:, 1:].unfold(1, self.num_predicts, 1).transpose(2, 3)  # (B, W, K, D)
         positive_logits = (predictions * positives).sum(dim=-1, keepdim=True)  # (B, W, K, 1)
-        negative_logits = predictions @ negatives.transpose(2, 3)  # (B, W, K, N)
-        logits = torch.cat((positive_logits, negative_logits), dim=-1) / dim  # The positive is at index 0
+        neg_logits = negative_logits(predictions, latent.reshape(-1, dim), flat_idx)  # (B, W, K, N)
+        logits = torch.cat((positive_logits, neg_logits), dim=-1) / dim  # The positive is at index 0
         target = torch.zeros(logits.numel() // logits.size(-1), dtype=torch.long, device=latent.device)
         losses = F.cross_entropy(logits.flatten(0, 2), target, reduction="none").view(logits.shape[:-1])
         return losses.mean(dim=(0, 1)), self.accuracies(logits.detach(), flat_idx)

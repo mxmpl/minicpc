@@ -60,6 +60,10 @@ extend-ignore-names = ["_foreach_norm"]
 [tool.ty.src]
 exclude = ["tests/CPC3"]
 
+[[tool.ty.overrides]]
+include = ["src/fastcpc/kernels.py"]
+rules = { invalid-argument-type = "ignore", missing-direct-dependency = "ignore" }
+
 [tool.ty.environment]
 extra-paths = ["tests", "tests/CPC3"]
 

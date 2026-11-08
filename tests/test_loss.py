@@ -1,4 +1,5 @@
 import math
+from collections.abc import Callable, Iterator
 
 import pytest
 import torch
@@ -6,6 +7,7 @@ from hypothesis import given
 from hypothesis import strategies as st
 from torch import Tensor
 
+from fastcpc import loss
 from fastcpc.loss import InfoNCELoss, negative_indices
 
 
@@ -125,3 +127,94 @@ def test_cuda_generator() -> None:
     gen = torch.Generator("cuda").manual_seed(0)
     losses, _ = criterion(predictions, latent, gen)
     assert losses.device.type == "cuda"
+
+
+needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
+
+
+@needs_cuda
+@pytest.mark.parametrize("tf32", [False, True])
+@pytest.mark.parametrize(
+    ("batch_size", "window_size", "num_predicts", "negative_samples", "dim", "num_rows"),
+    [
+        (4, 20, 12, 128, 256, 128),  # Real sizes per window
+        (3, 7, 1, 37, 40, 30),  # Single prediction, sizes not multiple of the blocks
+        (2, 5, 17, 1, 8, 3),  # More predictions than one block, single negative, many duplicate rows
+        (2, 9, 5, 300, 520, 50),  # Several blocks of negatives and of dimensions
+    ],
+)
+def test_triton_negative_logits(
+    batch_size: int, window_size: int, num_predicts: int, negative_samples: int, dim: int, num_rows: int, tf32: bool
+) -> None:
+    """Triton kernels against the gather + matmul in float64: logits and both gradients, errors relative to the
+    norm of each tensor. Exact float32 gives ~3e-7, TF32 ~8e-4."""
+    from fastcpc.kernels import negative_logits
+
+    gen = torch.Generator("cuda").manual_seed(0)
+    predictions = torch.randn(batch_size, window_size, num_predicts, dim, device="cuda", generator=gen)
+    latent = torch.randn(num_rows, dim, device="cuda", generator=gen)
+    indices = torch.randint(0, num_rows, (batch_size, window_size, negative_samples), device="cuda", generator=gen)
+    grad = torch.randn(batch_size, window_size, num_predicts, negative_samples, device="cuda", generator=gen)
+
+    def run(predictions: Tensor, latent: Tensor, fn: Callable[[Tensor, Tensor], Tensor]) -> list[Tensor]:
+        predictions, latent = predictions.requires_grad_(), latent.requires_grad_()
+        logits = fn(predictions, latent)
+        return [logits, *torch.autograd.grad(logits, [predictions, latent], grad.to(logits.dtype))]
+
+    actual = run(predictions.clone(), latent.clone(), lambda p, x: negative_logits(p, x, indices, tf32))
+    expected = run(predictions.double(), latent.double(), lambda p, x: p @ x[indices].transpose(2, 3))
+    errors = [((a.double() - e).norm() / e.norm()).item() for a, e in zip(actual, expected, strict=True)]
+    assert max(errors) < (5e-3 if tf32 else 2e-6), errors
+
+
+@needs_cuda
+def test_triton_negative_logits_opcheck() -> None:
+    """Schema, fake tensor, autograd registration and torch.compile support of the custom op."""
+    from fastcpc.kernels import negative_logits
+
+    gen = torch.Generator("cuda").manual_seed(0)
+    predictions = torch.randn(2, 5, 3, 16, device="cuda", generator=gen, requires_grad=True)
+    latent = torch.randn(14, 16, device="cuda", generator=gen, requires_grad=True)
+    indices = torch.randint(0, 14, (2, 5, 8), device="cuda", generator=gen)
+    torch.library.opcheck(negative_logits, (predictions, latent, indices, False))
+
+
+@pytest.fixture
+def strict_fp32() -> Iterator[None]:
+    flag = torch.backends.cuda.matmul.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = False
+    yield
+    torch.backends.cuda.matmul.allow_tf32 = flag
+
+
+@needs_cuda
+@pytest.mark.usefixtures("strict_fp32")
+@pytest.mark.parametrize("compile", [False, True])
+def test_triton_loss_matches_pytorch(monkeypatch: pytest.MonkeyPatch, compile: bool) -> None:
+    """InfoNCELoss with the Triton negatives (compiled or not) against the PyTorch gather, same negatives: losses,
+    accuracies and gradients, in exact float32."""
+    criterion = InfoNCELoss(num_predicts=12, negative_samples=128)
+    predictions = torch.randn(4, 20, 12, 64, generator=generator(1)).cuda()
+    latent = torch.randn(4, 32, 64, generator=generator(2)).cuda()
+
+    def run(fn: Callable) -> list[Tensor]:
+        p, x = predictions.clone().requires_grad_(), latent.clone().requires_grad_()
+        losses, accuracies = fn(p, x, torch.Generator("cuda").manual_seed(0))
+        return [losses, accuracies, *torch.autograd.grad(losses.sum(), [p, x])]
+
+    actual = run(torch.compile(criterion) if compile else criterion)
+    monkeypatch.setattr(loss, "HAS_TRITON", False)
+    expected = run(criterion)
+    for a, e in zip(actual, expected, strict=True):
+        torch.testing.assert_close(a, e, atol=1e-6, rtol=1e-5)
+
+
+@needs_cuda
+@pytest.mark.parametrize("deterministic", [False, True])
+def test_triton_only_when_nondeterminism_allowed(monkeypatch: pytest.MonkeyPatch, deterministic: bool) -> None:
+    """The Triton backward sums with atomic adds: not used when deterministic algorithms are required."""
+    calls = []
+    monkeypatch.setattr(loss, "triton_negative_logits", lambda *args: calls.append(args) or torch.zeros(2, 3, 1, 4))
+    monkeypatch.setattr(torch, "are_deterministic_algorithms_enabled", lambda: deterministic)
+    loss.negative_logits(torch.randn(2, 3, 1, 8).cuda(), torch.randn(5, 8).cuda(), torch.zeros(2, 3, 4).long().cuda())
+    assert len(calls) == (not deterministic)
