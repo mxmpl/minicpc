@@ -157,9 +157,10 @@ def test_no_persistent_buffers(tiny_config: CPCConfig) -> None:
 # from_pretrained (fastcpc checkpoints)
 
 
-def assert_same_weights(a: CPC, b: CPC) -> None:
-    assert a.cfg == b.cfg
-    for (name, x), (_, y) in zip(a.state_dict().items(), b.state_dict().items(), strict=True):
+def assert_same_weights(loaded: CPC, model: CPC) -> None:
+    assert not loaded.training  # `from_pretrained` returns the model in eval mode
+    assert loaded.cfg == model.cfg
+    for (name, x), (_, y) in zip(loaded.state_dict().items(), model.state_dict().items(), strict=True):
         assert torch.equal(x, y), name
 
 

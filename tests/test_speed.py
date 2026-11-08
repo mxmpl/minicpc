@@ -9,9 +9,10 @@ import orjson
 import pytest
 import torch
 from conftest import TINY, MakeCorpus
+from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from fastcpc.config import Config
-from fastcpc.model import CPC
+from fastcpc.config import Config, CPCConfig
+from fastcpc.model import CPC, Predictor
 from fastcpc.train import CHECKPOINT_FILE, autocast_dtype, train
 
 CPU, CUDA = torch.device("cpu"), torch.device("cuda")
@@ -105,3 +106,61 @@ def test_compiled_model_matches_eager() -> None:
         actual = model(x)
     for a, e in zip(actual, expected, strict=True):
         torch.testing.assert_close(a, e, atol=1e-4, rtol=1e-4)
+
+
+def forward_backward(model: CPC, x: torch.Tensor, weights: tuple[torch.Tensor, ...]) -> list[torch.Tensor]:
+    """Outputs, and gradients of all parameters for a fixed random linear function of the outputs."""
+    outputs = model(x, x)
+    loss = sum((output * weight).sum() for output, weight in zip(outputs, weights, strict=True))
+    return [output.detach() for output in outputs] + list(torch.autograd.grad(loss, list(model.parameters())))
+
+
+@needs_cuda
+@pytest.mark.usefixtures("strict_fp32")
+@pytest.mark.parametrize("hidden_size", [32, 64])
+def test_cuda_matches_cpu(hidden_size: int) -> None:
+    """CUDA kernels (cuDNN LSTM, SDPA with the float relpos mask, fused layer norm) against the CPU reference, in
+    fp32. Training mode, since cuDNN has no RNN backward in eval mode, without dropout to compare the same function.
+    Errors relative to the norm of each tensor: fp32 summation order gives up to ~2.5e-5 (the relpos gradient), a
+    wrong kernel gives ~1. Element-wise tolerances would flag single gradient entries that are close to zero."""
+    cfg = dataclasses.replace(TINY, hidden_size=hidden_size, dropout=0.0)
+    torch.manual_seed(0)
+    model = CPC(cfg)
+    x = torch.randn(3, 1, cfg.window_size)
+    predictions, latent = model(x, x)
+    weights = (torch.randn_like(predictions), torch.randn_like(latent))
+    names = ["predictions", "latent"] + [name for name, _ in model.named_parameters()]
+    expected = forward_backward(model, x, weights)
+    actual = forward_backward(model.to(CUDA), x.to(CUDA), tuple(w.to(CUDA) for w in weights))
+    errors = {
+        name: ((a.cpu() - e).norm() / e.norm()).item() for name, a, e in zip(names, actual, expected, strict=True)
+    }
+    assert max(errors.values()) < 1e-4, errors
+
+
+@needs_cuda
+@pytest.mark.usefixtures("strict_fp32")
+@pytest.mark.parametrize("hidden_size", [256, 512])  # cpc-small and cpc-big: head dimensions 32 and 64
+@pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
+def test_memory_efficient_attention(hidden_size: int, dtype: torch.dtype) -> None:
+    """The memory-efficient SDPA kernel accepts the float relpos mask at the real predictor sizes (116 frames), and
+    matches the math kernel. Otherwise SDPA silently falls back to the math kernel, which materializes the attention."""
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(including_emulation=False):
+        pytest.skip("no native bf16")
+    cfg = dataclasses.replace(CPCConfig(), hidden_size=hidden_size, dropout=0.0)
+    seq_len = cfg.window_size // CPC(cfg).downsampling_factor - cfg.num_predicts
+    torch.manual_seed(0)
+    model = Predictor(hidden_size, cfg.num_predicts, seq_len, cfg.dropout, cfg.fully_connected_dim, cfg.num_heads)
+    model = model.to(CUDA)
+    x = torch.randn(4, seq_len, hidden_size, device=CUDA, requires_grad=True)
+
+    def run(backend: SDPBackend) -> list[torch.Tensor]:
+        """With only `backend` allowed, SDPA raises instead of falling back to another kernel."""
+        with sdpa_kernel(backend), torch.autocast("cuda", dtype, enabled=dtype != torch.float32):
+            y = model(x)
+        grads = torch.autograd.grad(y.float().square().mean(), [x, *model.parameters()])
+        return [y.detach().float(), *grads]
+
+    tolerance = 1e-4 if dtype == torch.float32 else 5e-2
+    for a, e in zip(run(SDPBackend.EFFICIENT_ATTENTION), run(SDPBackend.MATH), strict=True):
+        torch.testing.assert_close(a, e, atol=tolerance, rtol=tolerance)

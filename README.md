@@ -57,6 +57,7 @@ from fastcpc import CPC
 
 model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 ```
+The model is returned in eval mode (no dropout); call `model.train()` to train it further.
 
 A simple script to create the manifest files for training on LibriSpeech can be found in
 [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.

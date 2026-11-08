@@ -187,6 +187,7 @@ class CPC(nn.Module):
         else from `checkpoint_args.json` next to the checkpoint. CPC3 checkpoints without a prediction network
         keep a randomly initialized predictor.
         In both cases, `overrides` replace fields of the model configuration.
+        The model is returned in eval mode (no dropout): call `.train()` to train it further.
         """
         checkpoint = load_checkpoint(path)
         if not is_cpc3_checkpoint(checkpoint):
@@ -197,7 +198,7 @@ class CPC(nn.Module):
                 cfg = CPCConfig()
             model = cls(dataclasses.replace(cfg, **overrides))
             model.load_state_dict(checkpoint.get("model", checkpoint))
-            return model
+            return model.eval()
         if cpc3_args is not None:
             args = json.loads(Path(cpc3_args).read_text(encoding="utf-8"))
         elif "config" in checkpoint:
@@ -214,4 +215,4 @@ class CPC(nn.Module):
             raise RuntimeError(msg)
         if not with_predictor:
             warnings.warn("CPC3 checkpoint has no prediction network: predictor is randomly initialized", stacklevel=2)
-        return model
+        return model.eval()

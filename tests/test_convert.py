@@ -204,7 +204,7 @@ def cpc3_run(tmp_path: Path) -> tuple[Path, Any, Any, dict[str, Any]]:
 
 
 def assert_matches_cpc3(model: CPC, cpc3_model: Any, cpc3_criterion: Any | None) -> None:
-    model.eval()
+    assert not model.training  # `from_pretrained` returns the model in eval mode
     x = torch.randn(2, 1, CFG.window_size)
     with torch.no_grad():
         context, latent, _ = cpc3_model(x, None)

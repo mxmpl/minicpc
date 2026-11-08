@@ -19,7 +19,7 @@ def extract_features(model_path: str, manifest: str, output: str) -> None:
     The manifest has the same format as for training (CSV or JSONL, the speaker column is not needed).
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    model = CPC.from_pretrained(model_path).eval().to(device)
+    model = CPC.from_pretrained(model_path).to(device)
     dest = Path(output).resolve()
     for file in tqdm(read_manifest(manifest)):
         waveform = load_audio(file["path"])
