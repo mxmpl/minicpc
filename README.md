@@ -19,7 +19,7 @@ Run `python -m fastcpc` with one of two subcommands:
 - `python -m fastcpc train config.toml`: train on a single GPU. Relaunching the same command resumes from the last
   checkpoint, mid-epoch included.
 - `python -m fastcpc extract model manifest output`: extract features (one subdirectory `output/{k}` per LSTM layer
-  `k`)with a pretrained model (fastcpc or CPC3, local path or URL). Run this before ABX evaluation.
+  `k`)with a pretrained model (fastcpc or CPC3, local path, URL or registered name). Run this before ABX evaluation.
 
 The training configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required. The model
 architecture goes in an optional `[model]` table. See the [defaults](./src/fastcpc/config.py) and the two shipped
@@ -58,6 +58,21 @@ from fastcpc import CPC
 model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 ```
 The model is returned in eval mode (no dropout); call `model.train()` to train it further.
+
+Pretrained models can also be loaded by name, in Python or with `python -m fastcpc extract`:
+```python
+model = CPC.from_pretrained("librilight-60k")
+```
+Run `python -m fastcpc list` to see the registered models.
+Checkpoints are downloaded once and cached by torch hub.
+
+| Name              | Description                                  |
+| ----------------- | -------------------------------------------- |
+| `librilight-60k`  | Libri-light baseline, trained on 60k hours   |
+| `librilight-6k`   | Libri-light baseline, trained on 6k hours    |
+| `librilight-600h` | Libri-light baseline, trained on 600 hours   |
+
+These three checkpoints have no prediction network: only the encoder and the LSTM are pretrained.
 
 A simple script to create the manifest files for training on LibriSpeech can be found in
 [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.

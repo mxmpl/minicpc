@@ -12,6 +12,7 @@ from torch import Tensor, nn
 
 from .config import CPCConfig
 from .convert import CPC3_ARGS_FILE, cpc3_config, cpc3_to_state_dict, is_cpc3_checkpoint
+from .registry import resolve_pretrained
 from .utils import load_checkpoint, read_sibling_json
 
 __all__ = ["CONFIG_FILE", "CPC"]
@@ -178,7 +179,8 @@ class CPC(nn.Module):
         cpc3_args: str | PathLike | None = None,
         **overrides: Any,
     ) -> "CPC":
-        """Load a fastcpc checkpoint or a CPC3 checkpoint (converted), from a local path or a URL.
+        """Load a fastcpc checkpoint or a CPC3 checkpoint (converted), from a local path, a URL, or the name of a
+        registered pretrained model (see `fastcpc.PRETRAINED`, or run `python -m fastcpc list`).
 
         fastcpc: weights (`epoch_{n}.pt`), a training checkpoint (`checkpoint.pt`) or a bare state dict.
         The architecture is read from the `config.json` next to the checkpoint (a full training configuration
@@ -189,6 +191,7 @@ class CPC(nn.Module):
         In both cases, `overrides` replace fields of the model configuration.
         The model is returned in eval mode (no dropout): call `.train()` to train it further.
         """
+        path = resolve_pretrained(path)
         checkpoint = load_checkpoint(path)
         if not is_cpc3_checkpoint(checkpoint):
             if (data := read_sibling_json(path, CONFIG_FILE)) is not None:
