@@ -3,6 +3,7 @@ train_manifest = "/path/to/manifests/libri-light-6k.csv"
 val_manifest = "/path/to/manifests/dev-clean.csv"
 batch_size = 512
 num_epochs = 50  # The ZeroSpeech 2021 CPC-big checkpoint is from epoch 32
+group_size = 16
 
 [model]
 hidden_size = 512

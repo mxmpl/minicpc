@@ -18,9 +18,13 @@ def negative_indices(
     window_size: int,
     device: torch.device,
     generator: torch.Generator,
+    group_size: int,
 ) -> Tensor:
     num_draws = negative_samples * window_size * batch_size
-    batch_idx = torch.randint(0, batch_size, (num_draws,), device=device, generator=generator)
+    batch_idx = torch.randint(0, group_size, (num_draws,), device=device, generator=generator)
+    if group_size < batch_size:  # Offset of each sequence's group
+        group_start = torch.arange(0, batch_size, group_size, device=device)
+        batch_idx += group_start.repeat_interleave(group_size * negative_samples * window_size)
     seq_idx = torch.randint(1, seq_len, (num_draws,), device=device, generator=generator)
     base_idx = torch.arange(window_size, device=device).repeat(batch_size * negative_samples)
     seq_idx = torch.remainder(seq_idx + base_idx, seq_len)
@@ -45,15 +49,26 @@ def negative_logits(predictions: Tensor, latent: Tensor, flat_idx: Tensor) -> Te
 
 
 class InfoNCELoss(nn.Module):
-    def __init__(self, *, num_predicts: int = 12, negative_samples: int = 128) -> None:
+    def __init__(self, *, group_size: int, num_predicts: int = 12, negative_samples: int = 128) -> None:
         super().__init__()
         self.negative_samples = negative_samples
         self.num_predicts = num_predicts
+        self.group_size = group_size
 
     def forward(self, predictions: Tensor, latent: Tensor, generator: torch.Generator) -> tuple[Tensor, Tensor]:
         batch_size, seq_len, dim = latent.shape
         window_size = seq_len - self.num_predicts
-        flat_idx = negative_indices(self.negative_samples, batch_size, seq_len, window_size, latent.device, generator)
+        if batch_size % self.group_size:
+            raise ValueError(f"Batch size {batch_size} is not a multiple of the group size {self.group_size}")
+        flat_idx = negative_indices(
+            self.negative_samples,
+            batch_size,
+            seq_len,
+            window_size,
+            latent.device,
+            generator,
+            self.group_size,
+        )
         flat_idx = flat_idx.view(batch_size, self.negative_samples, window_size).transpose(1, 2)  # (B, W, N)
         positives = latent[:, 1:].unfold(1, self.num_predicts, 1).transpose(2, 3)  # (B, W, K, D)
         positive_logits = (predictions * positives).sum(dim=-1, keepdim=True)  # (B, W, K, 1)

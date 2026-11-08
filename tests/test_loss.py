@@ -19,14 +19,27 @@ def generator(seed: int = 0) -> torch.Generator:
 def loss_inputs(draw: st.DrawFn) -> tuple[InfoNCELoss, int, int, int]:
     num_predicts = draw(st.integers(1, 6))
     seq_len = draw(st.integers(num_predicts + 1, num_predicts + 20))
-    criterion = InfoNCELoss(num_predicts=num_predicts, negative_samples=draw(st.integers(1, 32)))
-    return criterion, draw(st.integers(1, 4)), seq_len, draw(st.integers(0, 2**32 - 1))
+    batch_size = draw(st.integers(1, 4))
+    criterion = InfoNCELoss(
+        group_size=batch_size,
+        num_predicts=num_predicts,
+        negative_samples=draw(st.integers(1, 32)),
+    )
+    return criterion, batch_size, seq_len, draw(st.integers(0, 2**32 - 1))
 
 
 def sample_negatives(criterion: InfoNCELoss, batch_size: int, seq_len: int, gen: torch.Generator) -> Tensor:
     """Return (batch_size, negative_samples, window_size) flat indices into a (batch_size * seq_len) latent."""
     window_size = seq_len - criterion.num_predicts
-    flat_idx = negative_indices(criterion.negative_samples, batch_size, seq_len, window_size, torch.device("cpu"), gen)
+    flat_idx = negative_indices(
+        criterion.negative_samples,
+        batch_size,
+        seq_len,
+        window_size,
+        torch.device("cpu"),
+        gen,
+        batch_size,
+    )
     return flat_idx.view(batch_size, criterion.negative_samples, window_size)
 
 
@@ -43,8 +56,38 @@ def test_negatives_are_from_other_time_steps(inputs: tuple[InfoNCELoss, int, int
     assert (sampled_time != torch.arange(window_size)).all()
 
 
+@given(
+    num_groups=st.integers(1, 3),
+    group_size=st.integers(1, 3),
+    negative_samples=st.integers(1, 16),
+    seq_len=st.integers(2, 10),
+    seed=st.integers(0, 2**32 - 1),
+)
+def test_negatives_within_groups(
+    num_groups: int,
+    group_size: int,
+    negative_samples: int,
+    seq_len: int,
+    seed: int,
+) -> None:
+    """With groups, the negatives of a sequence come from its group of consecutive sequences."""
+    batch_size, window_size = num_groups * group_size, seq_len - 1
+    negatives = negative_indices(
+        negative_samples, batch_size, seq_len, window_size, torch.device("cpu"), generator(seed), group_size
+    ).view(batch_size, negative_samples, window_size)
+    sequence_group = torch.arange(batch_size).view(-1, 1, 1) // group_size
+    assert ((negatives // seq_len) // group_size == sequence_group).all()
+    assert (negatives % seq_len != torch.arange(window_size)).all()
+
+
+def test_group_size_must_divide_batch() -> None:
+    criterion = InfoNCELoss(group_size=4, num_predicts=2, negative_samples=4)
+    with pytest.raises(ValueError, match="not a multiple of the group size"):
+        criterion(torch.randn(6, 3, 2, 8), torch.randn(6, 5, 8), generator())
+
+
 def test_negatives_cover_batch_and_time() -> None:
-    criterion = InfoNCELoss(num_predicts=2, negative_samples=128)
+    criterion = InfoNCELoss(group_size=4, num_predicts=2, negative_samples=128)
     batch_size, seq_len = 4, 10
     negatives = sample_negatives(criterion, batch_size, seq_len, generator())
     for t in range(seq_len - 2):
@@ -69,7 +112,7 @@ def test_shapes_and_determinism(inputs: tuple[InfoNCELoss, int, int, int]) -> No
 
 
 def test_generator_state_advances() -> None:
-    criterion = InfoNCELoss(num_predicts=3, negative_samples=16)
+    criterion = InfoNCELoss(group_size=4, num_predicts=3, negative_samples=16)
     predictions, latent = torch.randn(4, 17, 3, 8), torch.randn(4, 20, 8)
     gen = generator()
     first, _ = criterion(predictions, latent, gen)
@@ -84,7 +127,7 @@ def test_generator_state_advances() -> None:
 @given(num_predicts=st.integers(1, 4), negative_samples=st.integers(1, 64), batch_size=st.integers(1, 3))
 def test_uninformative_predictions(num_predicts: int, negative_samples: int, batch_size: int) -> None:
     """Zero predictions: all candidates have the same score, loss is log(1 + negatives)."""
-    criterion = InfoNCELoss(num_predicts=num_predicts, negative_samples=negative_samples)
+    criterion = InfoNCELoss(group_size=batch_size, num_predicts=num_predicts, negative_samples=negative_samples)
     latent = torch.randn(batch_size, num_predicts + 5, 4, dtype=torch.float64)
     predictions = torch.zeros(batch_size, 5, num_predicts, 4, dtype=torch.float64)
     losses, _ = criterion(predictions, latent, generator())
@@ -101,14 +144,14 @@ def test_perfect_predictions(num_predicts: int, batch_size: int, extra: int) -> 
     dim = batch_size * seq_len
     latent = 100 * torch.eye(dim, dtype=torch.float64).view(batch_size, seq_len, dim)
     predictions = torch.stack([latent[:, k + 1 : k + 1 + extra] for k in range(num_predicts)], dim=2)
-    criterion = InfoNCELoss(num_predicts=num_predicts, negative_samples=8)
+    criterion = InfoNCELoss(group_size=batch_size, num_predicts=num_predicts, negative_samples=8)
     losses, accuracies = criterion(predictions, latent, generator())
     assert torch.equal(accuracies, torch.ones_like(accuracies))
     assert (losses <= math.log(1 + 8) + 1e-12).all()
 
 
 def test_gradients_flow_to_both_inputs() -> None:
-    criterion = InfoNCELoss(num_predicts=3, negative_samples=8)
+    criterion = InfoNCELoss(group_size=2, num_predicts=3, negative_samples=8)
     predictions = torch.randn(2, 7, 3, 8, requires_grad=True)
     latent = torch.randn(2, 10, 8, requires_grad=True)
     losses, accuracies = criterion(predictions, latent, generator())
@@ -122,7 +165,7 @@ def test_gradients_flow_to_both_inputs() -> None:
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")
 def test_cuda_generator() -> None:
-    criterion = InfoNCELoss(num_predicts=3, negative_samples=8)
+    criterion = InfoNCELoss(group_size=2, num_predicts=3, negative_samples=8)
     predictions, latent = torch.randn(2, 7, 3, 8, device="cuda"), torch.randn(2, 10, 8, device="cuda")
     gen = torch.Generator("cuda").manual_seed(0)
     losses, _ = criterion(predictions, latent, gen)
@@ -193,7 +236,7 @@ def strict_fp32() -> Iterator[None]:
 def test_triton_loss_matches_pytorch(monkeypatch: pytest.MonkeyPatch, compile: bool) -> None:
     """InfoNCELoss with the Triton negatives (compiled or not) against the PyTorch gather, same negatives: losses,
     accuracies and gradients, in exact float32."""
-    criterion = InfoNCELoss(num_predicts=12, negative_samples=128)
+    criterion = InfoNCELoss(group_size=4, num_predicts=12, negative_samples=128)
     predictions = torch.randn(4, 20, 12, 64, generator=generator(1)).cuda()
     latent = torch.randn(4, 32, 64, generator=generator(2)).cuda()
 

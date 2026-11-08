@@ -36,11 +36,12 @@ class Config:
 
     # Loss
     negative_samples: int = 128
+    group_size: int = 8  # Windows of one speaker that draw their negatives among themselves
 
     # Optimization
     learning_rate: float = 2e-4
     lr_ramp_epochs: int = 10  # LR is multiplied by min(1, (epoch + 1) / lr_ramp_epochs), as in CPC3
-    batch_size: int = 64
+    batch_size: int = 64  # Global: split evenly over the GPUs with DDP
     num_epochs: int = 200
 
     # Speed (CUDA only, ignored on CPU)
@@ -61,6 +62,8 @@ class Config:
     def __post_init__(self) -> None:
         if self.precision not in {"auto", "bf16", "fp16", "fp32"}:
             raise ValueError(f"precision must be auto, bf16, fp16 or fp32, got {self.precision!r}")
+        if self.group_size < 1 or self.batch_size % self.group_size:
+            raise ValueError(f"group_size must divide batch_size ({self.batch_size}), got {self.group_size}")
         if self.val_interval < 1:
             raise ValueError(f"val_interval must be >= 1, got {self.val_interval}")
 

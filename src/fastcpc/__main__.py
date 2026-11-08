@@ -6,7 +6,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Train CPC fast")
     parser.add_argument("-V", "--version", action="version", version=version("fastcpc"), help="show the version")
     subparsers = parser.add_subparsers(dest="command", help="command to run")
-    train_parser = subparsers.add_parser("train", description="Train a CPC model on a single GPU")
+    train_parser = subparsers.add_parser("train", description="Train a CPC model")
     train_parser.add_argument("config", type=str, help="path to the TOML training configuration")
     extract_parser = subparsers.add_parser("extract", description="Extract features with a pretrained CPC model")
     extract_parser.add_argument("model", type=str, help="path or URL of the model checkpoint (fastcpc or CPC3)")

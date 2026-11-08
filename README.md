@@ -16,8 +16,12 @@ pip install -e . # Or `uv sync`
 ## Usage
 
 Run `python -m fastcpc` with one of two subcommands:
-- `python -m fastcpc train config.toml`: train on a single GPU. Relaunching the same command resumes from the last
-  checkpoint, mid-epoch included.
+- `python -m fastcpc train config.toml`: train on one GPU. Relaunching the same command resumes from the last
+  checkpoint, mid-epoch included. For several GPUs (DDP), launch one process per GPU, with
+  `torchrun --nproc-per-node 8 -m fastcpc train config.toml` or under SLURM with
+  `srun --ntasks-per-node 8 --gpus-per-task 1 python -m fastcpc train config.toml`. `batch_size` is the global batch,
+  split evenly over the GPUs. Batches are made of groups of `group_size` windows (8, as CPC3) from one speaker, which
+  draw their negatives among themselves; whatever the number of GPUs. Resuming needs the same number of GPUs.
 - `python -m fastcpc extract model manifest output`: extract features (one subdirectory `output/{k}` per LSTM layer
   `k`)with a pretrained model (fastcpc or CPC3, local path or URL). Run this before ABX evaluation.
 

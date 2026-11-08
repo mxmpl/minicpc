@@ -1,4 +1,5 @@
 from collections.abc import Callable, Iterator
+from itertools import chain
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
@@ -100,13 +101,35 @@ class AudioWindowDataset(Dataset):
         return self.transform(waveform, torch.Generator().manual_seed(seed)), waveform
 
 
+def local_batch_size(batch_size: int, world_size: int) -> int:
+    if batch_size % world_size:
+        raise ValueError(f"Batch size {batch_size} is not divisible by the number of processes {world_size}")
+    return batch_size // world_size
+
+
 class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
-    def __init__(self, files: list[AudioFile], batch_size: int, window_size: int, seed: int, max_offset: int) -> None:
+    def __init__(
+        self,
+        files: list[AudioFile],
+        batch_size: int,
+        window_size: int,
+        seed: int,
+        max_offset: int,
+        *,
+        group_size: int,
+        rank: int = 0,
+        world_size: int = 1,
+    ) -> None:
         self.files = files
         self.batch_size = batch_size
         self.window_size = window_size
         self.seed = seed
         self.max_offset = max_offset
+        local_size = local_batch_size(batch_size, world_size)
+        self.group_size = group_size
+        if local_size % group_size:
+            raise ValueError(f"Batch size per process {local_size} is not a multiple of the group size {group_size}")
+        self.local_slice = slice(rank * local_size, (rank + 1) * local_size)
         if any("speaker" not in file for file in files):
             raise ValueError("Same-speaker batches need a speaker column in the training manifest")
         self.speaker_to_files: dict[str, list[int]] = {}
@@ -115,10 +138,11 @@ class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
         self.set_epoch(0)
 
     def set_epoch(self, epoch: int, start: int = 0) -> None:
+        """Same global batches in every process: they only depend on (seed, epoch)."""
         self.start = start
         rng = np.random.default_rng((self.seed, epoch))
         offset = int(rng.integers(0, self.max_offset, endpoint=True))
-        batches = []
+        groups = []
         for file_indices in self.speaker_to_files.values():
             windows = [
                 (index, start)
@@ -126,11 +150,14 @@ class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
                 for start in window_offsets(self.files[index]["num_samples"], self.window_size, offset)
             ]
             rng.shuffle(windows)
-            batches += [batch for batch in chunked(windows, self.batch_size) if len(batch) == self.batch_size]
-        rng.shuffle(batches)
+            groups += [group for group in chunked(windows, self.group_size) if len(group) == self.group_size]
+        rng.shuffle(groups)
+        num_groups = self.batch_size // self.group_size
+        batches = [list(chain(*batch)) for batch in chunked(groups, num_groups) if len(batch) == num_groups]
         seeds = rng.integers(0, 2**63, size=(len(batches), self.batch_size))
+        local = self.local_slice
         self.batches = [
-            [(index, start, int(seed)) for (index, start), seed in zip(batch, batch_seeds, strict=True)]  # ty: ignore[invalid-argument-type]
+            [(index, start, int(seed)) for (index, start), seed in zip(batch[local], batch_seeds[local], strict=True)]  # ty: ignore[invalid-argument-type]
             for batch, batch_seeds in zip(batches, seeds, strict=True)
         ]
 
@@ -146,14 +173,26 @@ class SameSpeakerBatchSampler(Sampler[list[WindowKey]]):
 
 
 class SequentialBatchSampler(Sampler[list[WindowKey]]):
-    def __init__(self, files: list[AudioFile], batch_size: int, window_size: int) -> None:
+    def __init__(
+        self,
+        files: list[AudioFile],
+        batch_size: int,
+        window_size: int,
+        *,
+        rank: int = 0,
+        world_size: int = 1,
+    ) -> None:
         windows = [
             (index, start, 0)
             for index, file in enumerate(files)
             for start in window_offsets(file["num_samples"], window_size)
         ]
         num_batches = len(windows) // batch_size
-        self.batches = [[windows[i + j * num_batches] for j in range(batch_size)] for i in range(num_batches)]
+        local_size = local_batch_size(batch_size, world_size)
+        self.batches = [
+            [windows[i + j * num_batches] for j in range(rank * local_size, (rank + 1) * local_size)]
+            for i in range(num_batches)
+        ]
 
     def __iter__(self) -> Iterator[list[WindowKey]]:
         return iter(self.batches)
@@ -169,17 +208,22 @@ def build_dataloader(
     window_size: int,
     batch_size: int,
     num_workers: int,
+    group_size: int,
     seed: int = 0,
     max_offset: int = 0,
     augment_past: bool = False,
+    rank: int = 0,
+    world_size: int = 1,
 ) -> DataLoader:
     files = read_manifest(manifest)
     if split == "train":
         transform = PitchReverbAugment() if augment_past else None
-        sampler = SameSpeakerBatchSampler(files, batch_size, window_size, seed, max_offset)
+        sampler = SameSpeakerBatchSampler(
+            files, batch_size, window_size, seed, max_offset, group_size=group_size, rank=rank, world_size=world_size
+        )
     elif split == "validation":
         transform = None
-        sampler = SequentialBatchSampler(files, batch_size, window_size)
+        sampler = SequentialBatchSampler(files, batch_size, window_size, rank=rank, world_size=world_size)
     else:
         raise ValueError(f"Unknown split {split!r}, expected 'train' or 'validation'")
     return DataLoader(

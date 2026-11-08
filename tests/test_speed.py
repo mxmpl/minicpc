@@ -53,6 +53,7 @@ def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
         model=TINY,
         negative_samples=8,
         batch_size=2,
+        group_size=2,
         num_epochs=2,
         augment_past=False,
         num_workers=0,

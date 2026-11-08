@@ -1,6 +1,7 @@
 import functools
 import itertools
 import json
+from itertools import chain
 from pathlib import Path
 
 import pytest
@@ -170,7 +171,7 @@ def test_same_speaker_batches(
     files: list[AudioFile], batch_size: int, window_size: int, seed: int, epoch: int, random_offset: bool
 ) -> None:
     max_offset = window_size // 2 if random_offset else 0
-    sampler = SameSpeakerBatchSampler(files, batch_size, window_size, seed, max_offset)
+    sampler = SameSpeakerBatchSampler(files, batch_size, window_size, seed, max_offset, group_size=batch_size)
     sampler.set_epoch(epoch)
     batches = list(sampler)
     assert len(batches) == len(sampler)
@@ -200,8 +201,8 @@ def test_same_speaker_batches(
 
 @given(files=files_strategy(), seed=st.integers(0, 2**32 - 1), epoch=st.integers(0, 1000))
 def test_same_speaker_batches_are_deterministic(files: list[AudioFile], seed: int, epoch: int) -> None:
-    a = SameSpeakerBatchSampler(files, 2, 100, seed, 50)
-    b = SameSpeakerBatchSampler(files, 2, 100, seed, 50)
+    a = SameSpeakerBatchSampler(files, 2, 100, seed, 50, group_size=2)
+    b = SameSpeakerBatchSampler(files, 2, 100, seed, 50, group_size=2)
     b.set_epoch(epoch + 1)
     b.set_epoch(epoch)  # Depends on (seed, epoch) only, not on the history
     a.set_epoch(epoch)
@@ -210,11 +211,11 @@ def test_same_speaker_batches_are_deterministic(files: list[AudioFile], seed: in
 
 def test_same_speaker_batches_change_with_epoch_and_seed() -> None:
     files = [AudioFile(fileid=str(i), path="", num_samples=100_000, speaker=str(i % 3)) for i in range(6)]
-    sampler = SameSpeakerBatchSampler(files, 4, 1000, seed=0, max_offset=500)
+    sampler = SameSpeakerBatchSampler(files, 4, 1000, seed=0, max_offset=500, group_size=4)
     epoch_0 = list(sampler)
     sampler.set_epoch(1)
     assert list(sampler) != epoch_0
-    assert list(SameSpeakerBatchSampler(files, 4, 1000, seed=1, max_offset=500)) != epoch_0
+    assert list(SameSpeakerBatchSampler(files, 4, 1000, seed=1, max_offset=500, group_size=4)) != epoch_0
     seeds = [seed for batch in epoch_0 for _, _, seed in batch]
     assert len(set(seeds)) == len(seeds)  # Each window has its own augmentation seed
 
@@ -222,7 +223,54 @@ def test_same_speaker_batches_change_with_epoch_and_seed() -> None:
 def test_same_speaker_requires_speakers() -> None:
     files = [AudioFile(fileid="a", path="", num_samples=1000)]
     with pytest.raises(ValueError, match="speaker column"):
-        SameSpeakerBatchSampler(files, 1, 100, 0, 0)
+        SameSpeakerBatchSampler(files, 1, 100, 0, 0, group_size=1)
+
+
+@given(
+    files=files_strategy(),
+    group_size=st.integers(1, 3),
+    groups_per_process=st.integers(1, 2),
+    world_size=st.integers(1, 3),
+    seed=st.integers(0, 2**32 - 1),
+    epoch=st.integers(0, 1000),
+)
+def test_same_speaker_groups_and_processes(
+    files: list[AudioFile], group_size: int, groups_per_process: int, world_size: int, seed: int, epoch: int
+) -> None:
+    """Global batches made of one-speaker groups; each process gets its slice of every global batch (whole groups),
+    and all processes have the same number of batches."""
+    batch_size = group_size * groups_per_process * world_size
+    whole = SameSpeakerBatchSampler(files, batch_size, 100, seed, 50, group_size=group_size)
+    shards = [
+        SameSpeakerBatchSampler(files, batch_size, 100, seed, 50, group_size=group_size, rank=r, world_size=world_size)
+        for r in range(world_size)
+    ]
+    for sampler in [whole, *shards]:
+        sampler.set_epoch(epoch)
+    for global_batch, *local_batches in zip(whole, *shards, strict=True):
+        assert list(chain(*local_batches)) == global_batch
+        for start in range(0, batch_size, group_size):
+            assert len({files[index]["speaker"] for index, _, _ in global_batch[start : start + group_size]}) == 1
+
+
+@pytest.mark.parametrize(
+    ("batch_size", "group_size", "world_size", "match"),
+    [(6, 1, 4, "not divisible by the number of processes"), (8, 3, 2, "not a multiple of the group size")],
+)
+def test_same_speaker_invalid_sizes(batch_size: int, group_size: int, world_size: int, match: str) -> None:
+    files = [AudioFile(fileid="a", path="", num_samples=1000, speaker="s")]
+    with pytest.raises(ValueError, match=match):
+        SameSpeakerBatchSampler(files, batch_size, 100, 0, 0, group_size=group_size, world_size=world_size)
+
+
+@given(lengths=st.lists(st.integers(0, 3000), min_size=1, max_size=10), world_size=st.integers(1, 3))
+def test_sequential_batches_processes(lengths: list[int], world_size: int) -> None:
+    files = [AudioFile(fileid=str(i), path="", num_samples=n) for i, n in enumerate(lengths)]
+    batch_size = 2 * world_size
+    whole = SequentialBatchSampler(files, batch_size, 100)
+    shards = [SequentialBatchSampler(files, batch_size, 100, rank=r, world_size=world_size) for r in range(world_size)]
+    for global_batch, *local_batches in zip(whole, *shards, strict=True):
+        assert list(chain(*local_batches)) == global_batch
 
 
 @given(
@@ -266,7 +314,14 @@ def test_dataset(make_corpus: MakeCorpus) -> None:
 def test_build_train_dataloader(make_corpus: MakeCorpus, num_workers: int) -> None:
     manifest = make_corpus({"a": [10_000, 7000], "b": [9000]})
     loader = build_dataloader(
-        manifest, "train", window_size=1000, batch_size=4, num_workers=num_workers, seed=3, max_offset=500
+        manifest,
+        "train",
+        window_size=1000,
+        batch_size=4,
+        num_workers=num_workers,
+        group_size=4,
+        seed=3,
+        max_offset=500,
     )
     sampler = loader.batch_sampler
     assert isinstance(sampler, SameSpeakerBatchSampler)
@@ -281,7 +336,7 @@ def test_build_train_dataloader(make_corpus: MakeCorpus, num_workers: int) -> No
 
 def test_build_validation_dataloader(make_corpus: MakeCorpus) -> None:
     manifest = make_corpus({"a": [10_000], "b": [9000]})
-    loader = build_dataloader(manifest, "validation", window_size=1000, batch_size=3, num_workers=0)
+    loader = build_dataloader(manifest, "validation", window_size=1000, batch_size=3, num_workers=0, group_size=3)
     assert isinstance(loader.batch_sampler, SequentialBatchSampler)
     assert len(list(loader)) == (10 + 9) // 3
 
@@ -289,12 +344,21 @@ def test_build_validation_dataloader(make_corpus: MakeCorpus) -> None:
 def test_validation_does_not_need_speakers(tmp_path: Path, write_audio: WriteAudio) -> None:
     path, _ = write_audio("a.wav", 5000)
     manifest = write_csv(tmp_path / "m.csv", "fileid,path,num_samples", [f"a,{path},5000"])
-    assert len(build_dataloader(manifest, "validation", window_size=1000, batch_size=5, num_workers=0)) == 1
+    assert (
+        len(build_dataloader(manifest, "validation", window_size=1000, batch_size=5, num_workers=0, group_size=5)) == 1
+    )
 
 
 def test_build_dataloader_unknown_split(make_corpus: MakeCorpus) -> None:
     with pytest.raises(ValueError, match="Unknown split"):
-        build_dataloader(make_corpus({"a": [1000]}), "test", window_size=100, batch_size=1, num_workers=0)  # ty: ignore[invalid-argument-type]
+        build_dataloader(
+            make_corpus({"a": [1000]}),
+            "test",  # ty: ignore[invalid-argument-type]
+            window_size=100,
+            batch_size=1,
+            num_workers=0,
+            group_size=1,
+        )
 
 
 @pytest.mark.parametrize("num_workers", [0, pytest.param(2, marks=pytest.mark.slow)])
@@ -308,6 +372,7 @@ def test_dataloader_resume(make_corpus: MakeCorpus, num_workers: int) -> None:
         window_size=1000,
         batch_size=2,
         num_workers=num_workers,
+        group_size=2,
         seed=0,
         max_offset=500,
     )

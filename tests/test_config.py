@@ -66,17 +66,20 @@ def test_small_config() -> None:
 
 def test_big_config() -> None:
     """ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512 (16 per GPU x 32 GPUs), prediction dropout.
-    fastcpc has no distributed training nor gradient accumulation: the whole batch of 512 is on one GPU.
-    50 epochs: the released checkpoint is from epoch 32."""
+    `batch_size` is global: on one GPU (it fits on an H100), the whole batch of 512 is on that GPU, in groups of 16
+    windows of one speaker that draw their negatives among themselves. 50 epochs: the released checkpoint is from
+    epoch 32."""
     cfg = read_config(ROOT / "configs" / "cpc-big.toml")
-    assert (cfg.batch_size, cfg.num_epochs) == (512, 50)
+    assert (cfg.batch_size, cfg.num_epochs, cfg.group_size) == (512, 50, 16)
     assert cfg.model == CPCConfig(hidden_size=512, num_lstm_layers=4, prediction_dropout=0.5)
 
 
 def test_recipe_defaults() -> None:
-    """CPC3 recipe: lr 2e-4, ramp over 10 epochs, no clipping, 128 negatives, batch 64 (8 per GPU x 8 GPUs)."""
+    """CPC3 recipe: lr 2e-4, ramp over 10 epochs, no clipping, 128 negatives, batch 64 (8 per GPU x 8 GPUs), so
+    groups of 8 windows of one speaker drawing their negatives among themselves."""
     cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
     assert (cfg.learning_rate, cfg.lr_ramp_epochs, cfg.batch_size, cfg.negative_samples) == (2e-4, 10, 64, 128)
+    assert cfg.group_size == 8
     assert not hasattr(cfg, "max_grad_norm")  # No clipping at all, the norm is only logged
     assert cfg.model == CPCConfig(
         hidden_size=256, window_size=20480, num_predicts=12, num_lstm_layers=2, num_heads=8, dropout=0.1
@@ -112,6 +115,12 @@ def test_max_grad_norm_is_rejected(tmp_path: Path) -> None:
     path.write_text('workdir = "w"\ntrain_manifest = "t"\nval_manifest = "v"\nmax_grad_norm = 1.0\n', encoding="utf-8")
     with pytest.raises(TypeError, match="max_grad_norm"):
         read_config(path)
+
+
+@pytest.mark.parametrize("group_size", [0, 5])
+def test_invalid_group_size(group_size: int) -> None:
+    with pytest.raises(ValueError, match="group_size must divide batch_size"):
+        Config(workdir="w", train_manifest="t", val_manifest="v", batch_size=64, group_size=group_size)
 
 
 def test_frozen() -> None:

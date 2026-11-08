@@ -3,6 +3,8 @@ from contextlib import ExitStack
 
 import orjson
 import torch
+from torch import distributed as dist
+from torch.nn.parallel import DistributedDataParallel
 from torch.nn.utils import get_total_norm
 from torch.optim import Adam
 from torch.optim.lr_scheduler import LambdaLR
@@ -18,6 +20,7 @@ from .utils import (
     autocast,
     autocast_dtype,
     build_profiler,
+    distributed_environment,
     save_atomic,
     to_device,
     write_jsonl,
@@ -52,25 +55,41 @@ def evaluation(
 
 def train(cfg: Config) -> None:
     with ExitStack() as stack:
-        cfg.dir.mkdir(parents=True, exist_ok=True)
-        (cfg.dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
-        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-        torch.manual_seed(cfg.random_seed)
-        if device.type == "cuda":
+        env = distributed_environment()
+        if torch.cuda.is_available():
+            device = torch.device("cuda", env.local_rank % torch.cuda.device_count())
+            torch.cuda.set_device(device)
             stack.callback(setattr, torch.backends.cudnn, "benchmark", torch.backends.cudnn.benchmark)
             stack.callback(torch.set_float32_matmul_precision, torch.get_float32_matmul_precision())
             torch.backends.cudnn.benchmark = True
             torch.set_float32_matmul_precision("high")
+        else:
+            device = torch.device("cpu")
+        dist.init_process_group(
+            "nccl" if device.type == "cuda" else "gloo",
+            store=dist.HashStore() if env.world_size == 1 else None,
+            rank=env.rank,
+            world_size=env.world_size,
+        )
+        stack.callback(dist.destroy_process_group)
+        torch.manual_seed(cfg.random_seed + env.rank)
         dtype = autocast_dtype(cfg.precision, device)
+        if env.is_main:
+            cfg.dir.mkdir(parents=True, exist_ok=True)
+            (cfg.dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
 
         # Model, criterion, optimizer, scheduler, dataloaders
         model = CPC(cfg.model).to(device)
-        criterion = InfoNCELoss(num_predicts=cfg.model.num_predicts, negative_samples=cfg.negative_samples)
+        criterion = InfoNCELoss(
+            group_size=cfg.group_size,
+            num_predicts=cfg.model.num_predicts,
+            negative_samples=cfg.negative_samples,
+        )
         if cfg.compile and device.type == "cuda":
             model.encoder.compile()
             model.predictor.compile()
             criterion.compile()
-        generator = torch.Generator(device).manual_seed(cfg.random_seed)  # Training negatives
+        generator = torch.Generator(device).manual_seed(cfg.random_seed + env.rank)  # Training negatives
         optimizer = Adam(model.parameters(), lr=cfg.learning_rate, fused=True if device.type == "cuda" else None)
         scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_ramp_epochs))
         scaler = torch.GradScaler(device.type, enabled=dtype == torch.float16)
@@ -83,6 +102,9 @@ def train(cfg: Config) -> None:
             window_size=cfg.model.window_size,
             batch_size=cfg.batch_size,
             num_workers=cfg.num_workers,
+            group_size=cfg.group_size,
+            rank=env.rank,
+            world_size=env.world_size,
         )
         val_loader = build_dataloader(
             cfg.val_manifest,
@@ -90,6 +112,9 @@ def train(cfg: Config) -> None:
             window_size=cfg.model.window_size,
             batch_size=cfg.batch_size,
             num_workers=cfg.num_workers,
+            group_size=cfg.group_size,
+            rank=env.rank,
+            world_size=env.world_size,
         )
         sampler = loader.batch_sampler
         assert isinstance(sampler, SameSpeakerBatchSampler)
@@ -103,23 +128,36 @@ def train(cfg: Config) -> None:
             scheduler.load_state_dict(ckpt["scheduler"])
             if scaler.is_enabled() and ckpt.get("scaler"):
                 scaler.load_state_dict(ckpt["scaler"])
-            generator.set_state(ckpt["generator"])
-            torch.set_rng_state(ckpt["cpu_rng"])
+            if len(ckpt["rng"]) != env.world_size:
+                raise ValueError(f"Checkpoint saved with {len(ckpt['rng'])} processes, resuming with {env.world_size}")
+            rng = ckpt["rng"][env.rank]
+            generator.set_state(rng["generator"])
+            torch.set_rng_state(rng["cpu"])
             if device.type == "cuda":
-                torch.cuda.set_rng_state(ckpt["cuda_rng"])
+                torch.cuda.set_rng_state(rng["cuda"])
             epoch, step, batch_index = ckpt["epoch"], ckpt["step"], ckpt["batch_index"]
-            tqdm.write(f"Resuming from {ckpt_path}: epoch {epoch + 1}, step {step}")
+            if env.is_main:
+                tqdm.write(f"Resuming from {ckpt_path}: epoch {epoch + 1}, step {step}")
+        ddp_model = model if env.world_size == 1 else DistributedDataParallel(model)
 
         def save_checkpoint(*, mid_epoch: bool) -> None:
+            """A collective: the RNG states of all processes are gathered."""
+            rng = {
+                "generator": generator.get_state(),
+                "cpu": torch.get_rng_state(),
+                "cuda": torch.cuda.get_rng_state() if device.type == "cuda" else None,
+            }
+            rngs = [None] * env.world_size
+            dist.all_gather_object(rngs, rng)
+            if not env.is_main:
+                return
             save_atomic(
                 {
                     "model": model.state_dict(),
                     "optimizer": optimizer.state_dict(),
                     "scheduler": scheduler.state_dict(),
                     "scaler": scaler.state_dict(),
-                    "generator": generator.get_state(),
-                    "cpu_rng": torch.get_rng_state(),
-                    "cuda_rng": torch.cuda.get_rng_state() if device.type == "cuda" else None,
+                    "rng": rngs,
                     "epoch": epoch,
                     "step": step,
                     "batch_index": batch_index if mid_epoch else 0,
@@ -127,29 +165,33 @@ def train(cfg: Config) -> None:
                 cfg.dir / CHECKPOINT_FILE,
             )
 
-        precision = "fp32" if dtype is None else str(dtype).removeprefix("torch.")
-        compiled = cfg.compile and device.type == "cuda"
-        tqdm.write(f"Device: {device}, precision: {precision}, compiled: {compiled}. Run dir: {cfg.dir}")
-        train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
-        val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
+        if env.is_main:
+            tqdm.write(
+                f"Device: {device} x {env.world_size}, "
+                f"precision: {'fp32' if dtype is None else str(dtype).removeprefix('torch.')}, "
+                f"compiled: {cfg.compile and device.type == 'cuda'}. Run dir: {cfg.dir}"
+            )
+            train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
+            val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
         meters = AverageMeters(
             ["loss", "acc", "grad_norm"]
             + [f"loss_{k}" for k in range(cfg.model.num_predicts)]
             + [f"acc_{k}" for k in range(cfg.model.num_predicts)],
             device=device,
         )
-
-        profiler = None
-        if cfg.profile_step is not None and step < cfg.profile_step:
+        if env.is_main and cfg.profile_step is not None and step < cfg.profile_step:
             profiler = stack.enter_context(build_profiler(cfg.dir, device, cfg.profile_step - step))
+        else:
+            profiler = None
 
         # Training loop
         while epoch < cfg.num_epochs:
             sampler.set_epoch(epoch, start=batch_index)  # Mid-epoch resume: skip the batches already seen
-            with tqdm(total=len(sampler), initial=batch_index, desc=f"Epoch {epoch + 1}/{cfg.num_epochs}") as pbar:
+            desc = f"Epoch {epoch + 1}/{cfg.num_epochs}"
+            with tqdm(total=len(sampler), initial=batch_index, desc=desc, disable=not env.is_main) as pbar:
                 for batch in loader:
                     with autocast(device, dtype):
-                        preds, latent = model(*to_device(batch, device))
+                        preds, latent = ddp_model(*to_device(batch, device))
                     losses, accuracies = criterion(preds.float(), latent.float(), generator)
                     scaler.scale(losses.sum()).backward()
                     scaler.unscale_(optimizer)
@@ -176,19 +218,22 @@ def train(cfg: Config) -> None:
                     pbar.update()
                     if step % cfg.log_interval == 0:
                         infos = {"step": step, "epoch": epoch, "lr": scheduler.get_last_lr()[0]} | meters.pop()
-                        infos["params_norm"] = get_total_norm(model.parameters()).item()
-                        if scaler.is_enabled():
-                            infos["grad_scale"] = scaler.get_scale()
-                        write_jsonl(train_log, infos)
-                        pbar.set_postfix(loss=infos["loss"], acc=infos["acc"])
+                        if env.is_main:
+                            infos["params_norm"] = get_total_norm(model.parameters()).item()
+                            if scaler.is_enabled():
+                                infos["grad_scale"] = scaler.get_scale()
+                            write_jsonl(train_log, infos)
+                            pbar.set_postfix(loss=infos["loss"], acc=infos["acc"])
                     if step % cfg.save_interval == 0:
                         save_checkpoint(mid_epoch=True)
             epoch, batch_index = epoch + 1, 0
             scheduler.step()
             if epoch % cfg.val_interval == 0 or epoch == cfg.num_epochs:
-                val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed, dtype)
-                val_infos = {"step": step, "epoch": epoch} | val_metrics
-                write_jsonl(val_log, val_infos)
-                tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
-            save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
+                val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed + env.rank, dtype)
+                if env.is_main:
+                    val_infos = {"step": step, "epoch": epoch} | val_metrics
+                    write_jsonl(val_log, val_infos)
+                    tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
+            if env.is_main:
+                save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
             save_checkpoint(mid_epoch=False)

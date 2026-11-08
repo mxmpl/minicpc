@@ -120,7 +120,14 @@ def test_rejects_non_mono(augment: PitchReverbAugment) -> None:
 def test_augmented_dataloader(make_corpus: MakeCorpus, num_workers: int) -> None:
     """Only the past is augmented, and the result does not depend on the number of workers."""
     manifest = make_corpus({"a": [10_000, 7000], "b": [9000]})
-    kwargs = {"window_size": 2000, "batch_size": 2, "seed": 3, "max_offset": 500, "augment_past": True}
+    kwargs = {
+        "window_size": 2000,
+        "batch_size": 2,
+        "group_size": 2,
+        "seed": 3,
+        "max_offset": 500,
+        "augment_past": True,
+    }
     loader = build_dataloader(manifest, "train", num_workers=num_workers, **kwargs)
     sampler = loader.batch_sampler
     assert isinstance(sampler, SameSpeakerBatchSampler)

@@ -121,7 +121,7 @@ def test_loss_and_gradients(cfg: CPCConfig, batch_size: int, negatives: int, see
     x = torch.randn(batch_size, 1, cfg.window_size, dtype=torch.float64, generator=torch.Generator().manual_seed(seed))
 
     predictions, latent = model(x, x)
-    losses, accuracies = InfoNCELoss(num_predicts=cfg.num_predicts, negative_samples=negatives)(
+    losses, accuracies = InfoNCELoss(group_size=batch_size, num_predicts=cfg.num_predicts, negative_samples=negatives)(
         predictions, latent, torch.Generator().manual_seed(seed)
     )
     losses.sum().backward()

@@ -1,7 +1,11 @@
+import dataclasses
 import hashlib
 import json
+import os
+import subprocess  # noqa: S404
 from collections.abc import Iterable
 from contextlib import AbstractContextManager, nullcontext
+from functools import cached_property
 from os import PathLike
 from pathlib import Path
 from typing import Any, BinaryIO
@@ -12,6 +16,7 @@ from urllib.request import urlopen
 import orjson
 import torch
 from torch import Tensor
+from torch import distributed as dist
 from torch.hub import load_state_dict_from_url
 
 
@@ -113,7 +118,11 @@ class AverageMeters:
             self.meters[name].update(value)
 
     def pop(self) -> dict[str, float]:
-        return {name: meter.pop() for name, meter in self.meters.items()}
+        totals = torch.stack([torch.stack((m.sum.double(), m.count.double())) for m in self.meters.values()])
+        if dist.is_initialized():
+            dist.all_reduce(totals)
+        self.reset()
+        return dict(zip(self.meters, (totals[:, 0] / totals[:, 1]).tolist(), strict=True))
 
 
 def build_profiler(run_dir: Path, device: torch.device, start: int, num_steps: int = 5) -> torch.profiler.profile:
@@ -132,3 +141,34 @@ def build_profiler(run_dir: Path, device: torch.device, start: int, num_steps: i
         on_trace_ready=on_trace_ready,
         record_shapes=True,
     )
+
+
+@dataclasses.dataclass(frozen=True)
+class DistributedEnvironment:
+    rank: int
+    local_rank: int
+    world_size: int
+
+    @cached_property
+    def is_main(self) -> bool:
+        return self.rank == 0
+
+
+def distributed_environment() -> DistributedEnvironment:
+    if "LOCAL_RANK" in os.environ:  # torchrun
+        return DistributedEnvironment(
+            int(os.environ["RANK"]),
+            int(os.environ["LOCAL_RANK"]),
+            int(os.environ["WORLD_SIZE"]),
+        )
+    if int(os.getenv("SLURM_NTASKS", "1")) > 1:
+        command = ["scontrol", "show", "hostnames", os.environ["SLURM_JOB_NODELIST"]]
+        master_addr = subprocess.run(command, capture_output=True, check=True, text=True).stdout.split()[0]  # ruff: ignore[subprocess-without-shell-equals-true]
+        os.environ.setdefault("MASTER_ADDR", master_addr)
+        os.environ.setdefault("MASTER_PORT", str(20_000 + int(os.environ["SLURM_JOB_ID"]) % 10_000))
+        return DistributedEnvironment(
+            int(os.environ["SLURM_PROCID"]),
+            int(os.environ["SLURM_LOCALID"]),
+            int(os.environ["SLURM_NTASKS"]),
+        )
+    return DistributedEnvironment(0, 0, 1)

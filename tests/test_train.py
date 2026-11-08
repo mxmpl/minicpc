@@ -2,6 +2,8 @@
 
 import dataclasses
 import json
+import os
+import socket
 import sys
 from pathlib import Path
 from typing import Any
@@ -41,6 +43,7 @@ def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
         model=TINY,
         negative_samples=8,
         batch_size=2,
+        group_size=2,
         num_epochs=3,
         lr_ramp_epochs=2,
         augment_past=False,
@@ -172,8 +175,9 @@ def test_resume_is_bitwise_identical(
     resumed = torch.load(resumed_cfg.dir / CHECKPOINT_FILE, weights_only=True)
     assert (resumed["epoch"], resumed["step"]) == (reference["epoch"], reference["step"])
     assert_same_state_dicts(resumed["model"], reference["model"])
-    assert torch.equal(resumed["generator"], reference["generator"])
-    assert torch.equal(resumed["cpu_rng"], reference["cpu_rng"])
+    assert len(resumed["rng"]) == len(reference["rng"]) == 1
+    assert torch.equal(resumed["rng"][0]["generator"], reference["rng"][0]["generator"])
+    assert torch.equal(resumed["rng"][0]["cpu"], reference["rng"][0]["cpu"])
     assert resumed["scheduler"] == reference["scheduler"]
     assert str(resumed["optimizer"]) == str(reference["optimizer"])
     for a, b in zip(resumed["optimizer"]["state"].values(), reference["optimizer"]["state"].values(), strict=True):
@@ -181,6 +185,56 @@ def test_resume_is_bitwise_identical(
     # Epochs completed before the crash are not evaluated again
     resumed_val = read_jsonl(resumed_cfg.dir / "val.jsonl")
     assert resumed_val == reference_val
+
+
+def ddp_worker(rank: int, world_size: int, port: int, cfg: Config) -> None:
+    os.environ.update(
+        RANK=str(rank),
+        LOCAL_RANK=str(rank),
+        WORLD_SIZE=str(world_size),
+        MASTER_ADDR="127.0.0.1",
+        MASTER_PORT=str(port),
+    )
+    torch.set_num_threads(1)
+    train(cfg)
+
+
+def train_ddp(cfg: Config, world_size: int = 2) -> None:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    torch.multiprocessing.spawn(ddp_worker, args=(world_size, port, cfg), nprocs=world_size)
+
+
+def test_ddp(cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Two processes on CPU (gloo), one group of 2 windows each. Process 0 alone writes the run directory, the
+    checkpoint has the RNG states of both processes, and resuming gives the same run as an uninterrupted one."""
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # Inherited by the spawned processes
+    cfg = dataclasses.replace(cfg, batch_size=4, num_epochs=2)
+    train_ddp(cfg)
+    assert {path.name for path in cfg.dir.iterdir()} == {
+        CONFIG_FILE,
+        CHECKPOINT_FILE,
+        "train.jsonl",
+        "val.jsonl",
+        "epoch_1.pt",
+        "epoch_2.pt",
+    }
+    logs = read_jsonl(cfg.dir / "train.jsonl")
+    assert [log["step"] for log in logs] == list(range(1, len(logs) + 1))  # Written once
+    assert [log["epoch"] for log in read_jsonl(cfg.dir / "val.jsonl")] == [1, 2]
+    checkpoint = torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    assert len(checkpoint["rng"]) == 2
+    assert not torch.equal(checkpoint["rng"][0]["generator"], checkpoint["rng"][1]["generator"])
+
+    resumed_cfg = dataclasses.replace(cfg, workdir=str(tmp_path / "resumed"), num_epochs=1)
+    train_ddp(resumed_cfg)
+    train_ddp(dataclasses.replace(resumed_cfg, num_epochs=2))
+    resumed = torch.load(resumed_cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    assert_same_state_dicts(resumed["model"], checkpoint["model"])
+    assert read_jsonl(resumed_cfg.dir / "val.jsonl") == read_jsonl(cfg.dir / "val.jsonl")
+    with pytest.raises(ValueError, match="saved with 2 processes, resuming with 1"):
+        train(dataclasses.replace(resumed_cfg, num_epochs=3))
 
 
 def test_extract_features(tmp_path: Path, make_corpus: MakeCorpus) -> None:
