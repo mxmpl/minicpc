@@ -57,6 +57,8 @@ def train(cfg: Config) -> None:
         device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         torch.manual_seed(cfg.random_seed)
         if device.type == "cuda":
+            stack.callback(setattr, torch.backends.cudnn, "benchmark", torch.backends.cudnn.benchmark)
+            stack.callback(torch.set_float32_matmul_precision, torch.get_float32_matmul_precision())
             torch.backends.cudnn.benchmark = True
             torch.set_float32_matmul_precision("high")
         dtype = autocast_dtype(cfg.precision, device)

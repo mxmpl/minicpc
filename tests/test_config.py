@@ -65,9 +65,11 @@ def test_small_config() -> None:
 
 
 def test_big_config() -> None:
-    """ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512 (16 per GPU x 32 GPUs), prediction dropout."""
+    """ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512 (16 per GPU x 32 GPUs), prediction dropout.
+    fastcpc has no distributed training nor gradient accumulation: the whole batch of 512 is on one GPU.
+    50 epochs: the released checkpoint is from epoch 32."""
     cfg = read_config(ROOT / "configs" / "cpc-big.toml")
-    assert cfg.batch_size == 512
+    assert (cfg.batch_size, cfg.num_epochs) == (512, 50)
     assert cfg.model == CPCConfig(hidden_size=512, num_lstm_layers=4, prediction_dropout=0.5)
 
 

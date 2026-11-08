@@ -69,7 +69,9 @@ def test_cuda_training(cfg: Config, precision: str, compile: bool) -> None:
     if precision == "bf16" and not torch.cuda.is_bf16_supported(including_emulation=False):
         pytest.skip("no native bf16")
     cfg = dataclasses.replace(cfg, precision=precision, compile=compile)
+    settings = torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark
     train(cfg)
+    assert (torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark) == settings  # Restored on exit
     logs = [orjson.loads(line) for line in (cfg.dir / "train.jsonl").read_bytes().splitlines()]
     assert logs
     assert all(math.isfinite(log["loss"]) for log in logs)
@@ -84,8 +86,7 @@ def test_cuda_training(cfg: Config, precision: str, compile: bool) -> None:
 
 @pytest.fixture
 def strict_fp32() -> Iterator[None]:
-    """No TF32 (cuDNN default, and `train` enables it for matmuls): eager and compiled kernels round it differently,
-    up to ~1e-3."""
+    """No TF32 (on by default for cuDNN convolutions): eager and compiled kernels round it differently, up to ~1e-3."""
     flags = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
     torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
     yield
