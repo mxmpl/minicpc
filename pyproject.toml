@@ -9,6 +9,7 @@ dependencies = [
   "numpy>=2.2.3",
   "orjson>=3.13.0",
   "polars>=1.24.0",
+  "sox-effects>=0.1.0",
   "torch>=2.11.0",
   "torchaudio>=2.11.1",
   "torchcodec>=0.17.0",
@@ -70,3 +71,6 @@ NCE = "NCE"
 
 [tool.typos.files]
 extend-exclude = ["tests/CPC3"]
+
+[tool.uv.sources]
+sox-effects = { path = "../sox_effects/dist/sox_effects-0.1.0-cp310-abi3-linux_x86_64.whl" }

@@ -11,7 +11,7 @@ from torch import Tensor
 from torch.utils.data import DataLoader, Dataset, Sampler
 from torchcodec.decoders import AudioDecoder, WavDecoder
 
-from .augmentation import PitchReverbAugment
+from .augmentation import SAMPLE_RATE, PitchReverbAugment
 
 __all__ = [
     "AudioWindowDataset",
@@ -22,8 +22,6 @@ __all__ = [
     "num_samples",
     "read_manifest",
 ]
-
-SAMPLE_RATE: int = 16_000
 
 type Transform = Callable[[Tensor, torch.Generator], Tensor]
 type WindowKey = tuple[int, int, int]  # (file index, offset in samples, augmentation seed)

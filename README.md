@@ -50,9 +50,10 @@ CPC3 (TF32 matmuls stay enabled). There is no gradient clipping; the gradient no
 Set `profile_step = N` to profile a few training steps after step N with the torch profiler: a Chrome trace (open it
 in [Perfetto](https://ui.perfetto.dev)) and a table of the most expensive operators are written to `workdir/profile`.
 
-Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default). This calls the
-[sox](https://sourceforge.net/projects/sox/) command line tool once per window, so `sox` must be on the `PATH` of the
-training job. Use about as many data loading workers as physical CPU cores.
+Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default). This
+runs the same libsox effects chains as CPC3 in the data loading workers, and needs the `sox-effects` package
+(`pip install sox-effects`, not installed with fastcpc). The augmentation takes about 2 ms of CPU per window, so
+data loading can limit training speed: use as many workers as CPU cores.
 
 To load a pretrained model, either a fastcpc checkpoint (with its `config.json` in the same directory) or a CPC3
 checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL.
