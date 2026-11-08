@@ -53,10 +53,22 @@ def test_read_config_unknown_key(tmp_path: Path, table: str, key: str) -> None:
         read_config(path)
 
 
-def test_example_config() -> None:
-    cfg = read_config(ROOT / "configs" / "cpc.toml")
-    assert cfg.augment_past  # CPC3 recipe: pitch + reverb augmentation of the past
+@pytest.mark.parametrize("name", ["cpc-small", "cpc-big"])
+def test_shipped_configs_without_augmentation(name: str) -> None:
+    assert not read_config(ROOT / "configs" / f"{name}.toml").augment_past
+
+
+def test_small_config() -> None:
+    cfg = read_config(ROOT / "configs" / "cpc-small.toml")
+    assert cfg.batch_size == 64
     assert cfg.model == CPCConfig()
+
+
+def test_big_config() -> None:
+    """ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512 (16 per GPU x 32 GPUs), prediction dropout."""
+    cfg = read_config(ROOT / "configs" / "cpc-big.toml")
+    assert cfg.batch_size == 512
+    assert cfg.model == CPCConfig(hidden_size=512, num_lstm_layers=4, prediction_dropout=0.5)
 
 
 def test_recipe_defaults() -> None:

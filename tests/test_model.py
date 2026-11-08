@@ -70,7 +70,10 @@ def test_shapes(cfg: CPCConfig) -> None:
         predictions, latent = model(x, x)
         assert predictions.shape == (2, num_frames - cfg.num_predicts, cfg.num_predicts, cfg.hidden_size)
         assert latent.shape == (2, num_frames, cfg.hidden_size)
-        assert model.extract_features(torch.randn(1, 1, 16000)).shape == (1, 100, cfg.hidden_size)
+        layers = model.extract_features(x)
+        assert len(layers) == cfg.num_lstm_layers
+        assert all(layer.shape == (2, num_frames, cfg.hidden_size) for layer in layers)
+        torch.testing.assert_close(layers[-1], model.auto_regressive(model.encoder(x).permute(0, 2, 1))[0])
 
 
 def test_past_and_future_are_separate(tiny_config: CPCConfig) -> None:
@@ -124,6 +127,25 @@ def test_dropout_only_in_training(training: bool, tiny_config: CPCConfig) -> Non
     with torch.no_grad():
         same = torch.equal(model(x, x)[0], model(x, x)[0])
     assert same != training
+
+
+def test_prediction_dropout(tiny_config: CPCConfig) -> None:
+    """Dropout on the predictions, in training only: each value is either zeroed or scaled by 1 / (1 - p)."""
+    p = 0.5
+    model = CPC(dataclasses.replace(tiny_config, dropout=0.0, prediction_dropout=p))
+    x = torch.randn(4, 1, tiny_config.window_size)
+    with torch.no_grad():
+        reference = model.eval()(x, x)[0]
+        torch.manual_seed(0)
+        dropped = model.train()(x, x)[0]
+    zeroed = dropped == 0
+    assert 0.4 < zeroed.float().mean().item() < 0.6
+    torch.testing.assert_close(dropped[~zeroed], reference[~zeroed] / (1 - p))
+
+
+def test_prediction_dropout_does_not_change_weights(tiny_config: CPCConfig) -> None:
+    with_dropout = CPC(dataclasses.replace(tiny_config, prediction_dropout=0.5))
+    assert with_dropout.state_dict().keys() == CPC(tiny_config).state_dict().keys()
 
 
 def test_no_persistent_buffers(tiny_config: CPCConfig) -> None:

@@ -28,7 +28,12 @@ build-backend = "flit_core.buildapi"
 
 [tool.pytest]
 addopts = ["--strict-markers"]
-filterwarnings = ["error"]
+filterwarnings = [
+  "error",
+  # Raised by torch.compile when it inspects a non-leaf input (the predictor gets the LSTM output). Dynamo hides it
+  # with `torch._logging.hide_warnings`, which only works when warnings are displayed, not turned into errors.
+  "ignore:The .grad attribute of a Tensor that is not a leaf Tensor:UserWarning",
+]
 markers = ["slow: end-to-end tests (training, resuming)"]
 norecursedirs = ["*.egg", ".*", "CPC3", "build", "dist", "venv"]
 pythonpath = ["tests", "tests/CPC3"]

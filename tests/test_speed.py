@@ -2,6 +2,7 @@
 
 import dataclasses
 import math
+from collections.abc import Iterator
 from pathlib import Path
 
 import orjson
@@ -80,8 +81,19 @@ def test_cuda_training(cfg: Config, precision: str, compile: bool) -> None:
     assert torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)["epoch"] == 3
 
 
+@pytest.fixture
+def strict_fp32() -> Iterator[None]:
+    """No TF32 (cuDNN default, and `train` enables it for matmuls): eager and compiled kernels round it differently,
+    up to ~1e-3."""
+    flags = torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32
+    torch.backends.cuda.matmul.allow_tf32 = torch.backends.cudnn.allow_tf32 = False
+    yield
+    torch.backends.cuda.matmul.allow_tf32, torch.backends.cudnn.allow_tf32 = flags
+
+
 @needs_cuda
 @pytest.mark.slow
+@pytest.mark.usefixtures("strict_fp32")
 def test_compiled_model_matches_eager() -> None:
     torch.manual_seed(0)
     model = CPC(TINY).to(CUDA).eval()

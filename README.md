@@ -18,12 +18,14 @@ pip install -e . # Or `uv sync`
 Run `python -m fastcpc` with one of two subcommands:
 - `python -m fastcpc train config.toml`: train on a single GPU. Relaunching the same command resumes from the last
   checkpoint, mid-epoch included.
-- `python -m fastcpc extract model manifest output`: extract features with a pretrained model (fastcpc or CPC3, local
-  path or URL). Run this before ABX evaluation.
+- `python -m fastcpc extract model manifest output`: extract features (one subdirectory `output/{k}` per LSTM layer
+  `k`)with a pretrained model (fastcpc or CPC3, local path or URL). Run this before ABX evaluation.
 
 The training configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required. The model
-architecture goes in an optional `[model]` table. See [configs/cpc.toml](./configs/cpc.toml) and the
-[defaults](./src/fastcpc/config.py). The number of options is intentionally limited to keep the code simple.
+architecture goes in an optional `[model]` table. See the [defaults](./src/fastcpc/config.py) and the two shipped
+configurations: [configs/cpc-small.toml](./configs/cpc-small.toml) (CPC3 recipe, 256 hidden, 2-layer LSTM, batch 64)
+and [configs/cpc-big.toml](./configs/cpc-big.toml) (ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512,
+dropout 0.5 on the predictions). The number of options is intentionally limited to keep the code simple.
 
 Manifests use the following format: a CSV or JSONL file with columns `fileid`, `path` and `num_samples`
 (`num_frames` is also accepted). The training manifest also needs a `speaker` column.
@@ -44,19 +46,20 @@ CPC3 (TF32 matmuls stay enabled). There is no gradient clipping; the gradient no
 Set `profile_step = N` to profile a few training steps after step N with the torch profiler: a Chrome trace (open it
 in [Perfetto](https://ui.perfetto.dev)) and a table of the most expensive operators are written to `workdir/profile`.
 
-Training augments the past with pitch shift + reverb, as in CPC3 (`augment_past`, on by default). This calls the
+Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default). This calls the
 [sox](https://sourceforge.net/projects/sox/) command line tool once per window, so `sox` must be on the `PATH` of the
 training job. Use about as many data loading workers as physical CPU cores.
 
 To load a pretrained model, either a fastcpc checkpoint (with its `config.json` in the same directory) or a CPC3
-checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL:
+checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL.
 ```python
 from fastcpc import CPC
 
 model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 ```
 
-A simple script to create the manifest files for training on LibriSpeech can be found in [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
+A simple script to create the manifest files for training on LibriSpeech can be found in
+[scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
 
 ## Tests
 

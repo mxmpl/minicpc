@@ -21,6 +21,14 @@ from fastcpc.train import CHECKPOINT_FILE, train
 
 pytestmark = pytest.mark.slow
 
+
+@pytest.fixture(autouse=True)
+def cpu_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Train and extract on CPU even if a GPU is available: bitwise determinism is only expected on CPU.
+    CUDA training is covered by `test_speed.py`."""
+    monkeypatch.setattr(torch.cuda, "is_available", lambda: False)
+
+
 SPEAKERS = {"a": [6 * 3200, 5 * 3200 + 100], "b": [7 * 3200 + 1234], "c": [4 * 3200 + 1000, 3 * 3200]}
 
 
@@ -39,6 +47,7 @@ def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
         num_workers=0,
         log_interval=1,
         save_interval=3,
+        val_interval=1,
     )
 
 
@@ -95,6 +104,12 @@ def test_saved_config(cfg: Config, precision: str) -> None:
     assert Config.from_dict(json.loads((cfg.dir / CONFIG_FILE).read_text(encoding="utf-8"))) == cfg
 
 
+def test_val_interval(cfg: Config) -> None:
+    """Validation every `val_interval` epochs, and always after the last one."""
+    train(dataclasses.replace(cfg, num_epochs=5, val_interval=2))
+    assert [log["epoch"] for log in read_jsonl(cfg.dir / "val.jsonl")] == [2, 4, 5]
+
+
 def test_epochs_have_different_offsets(cfg: Config) -> None:
     """Random offset per epoch: the number of batches varies (deterministically) between epochs."""
     train(dataclasses.replace(cfg, num_epochs=4))
@@ -110,12 +125,11 @@ def test_validation_is_deterministic(cfg: Config) -> None:
 
 
 def test_profiler(cfg: Config) -> None:
-    """`profile_step`: a Chrome trace and an operator table of a few steps, once."""
+    """`profile_step`: a Chrome trace of a few steps, once."""
     train(dataclasses.replace(cfg, profile_step=2))
     files = sorted(path.name for path in (cfg.dir / "profile").iterdir())
     step = 2 + 1 + 5  # Skipped, warmup, active
-    assert files == [f"step_{step}.json", f"step_{step}.txt"]
-    assert "Self CPU" in (cfg.dir / "profile" / f"step_{step}.txt").read_text(encoding="utf-8")
+    assert files == [f"step_{step}.json"]
     assert orjson.loads((cfg.dir / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
 
 
@@ -149,10 +163,10 @@ def test_resume_is_bitwise_identical(
         if infos["step"] == interrupt_step and "lr" in infos:
             raise Interrupted
 
-    monkeypatch.setattr(fastcpc.train, "write_jsonl", crash)
-    with pytest.raises(Interrupted):
-        train(resumed_cfg)
-    monkeypatch.undo()
+    with monkeypatch.context() as patch:  # Not `monkeypatch.undo()`, which would also undo `cpu_only`
+        patch.setattr(fastcpc.train, "write_jsonl", crash)
+        with pytest.raises(Interrupted):
+            train(resumed_cfg)
     train(resumed_cfg)
 
     resumed = torch.load(resumed_cfg.dir / CHECKPOINT_FILE, weights_only=True)
@@ -180,12 +194,14 @@ def test_extract_features(tmp_path: Path, make_corpus: MakeCorpus) -> None:
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(output))
     from fastcpc.data import load_audio, read_manifest
 
+    assert sorted(p.name for p in output.iterdir()) == [str(k) for k in range(1, TINY.num_lstm_layers + 1)]
     for file in read_manifest(manifest):
-        features = torch.load(output / f"{file['fileid']}.pt", weights_only=True)
-        assert features.shape == (file["num_samples"] // 160, TINY.hidden_size)
         with torch.no_grad():
-            expected = model.extract_features(load_audio(file["path"]).unsqueeze(0)).squeeze(0)
-        torch.testing.assert_close(features, expected)
+            expected = model.extract_features(load_audio(file["path"]).unsqueeze(0))
+        for k, layer in enumerate(expected, start=1):
+            features = torch.load(output / str(k) / f"{file['fileid']}.pt", weights_only=True)
+            assert features.shape == (file["num_samples"] // 160, TINY.hidden_size)
+            torch.testing.assert_close(features, layer.squeeze(0))
 
 
 def test_extract_features_nested_ids(tmp_path: Path, make_corpus: MakeCorpus) -> None:
@@ -197,7 +213,7 @@ def test_extract_features_nested_ids(tmp_path: Path, make_corpus: MakeCorpus) ->
     lines = manifest.read_text(encoding="utf-8").splitlines()
     manifest.write_text("\n".join([lines[0], "sub/dir/" + lines[1]]) + "\n", encoding="utf-8")
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(tmp_path / "features"))
-    assert (tmp_path / "features" / "sub" / "dir" / "spk-0.pt").is_file()
+    assert (tmp_path / "features" / "1" / "sub" / "dir" / "spk-0.pt").is_file()
 
 
 # Command line

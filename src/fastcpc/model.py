@@ -92,10 +92,12 @@ class Predictor(nn.Module):
         dropout: float,
         fully_connected_dim: int,
         num_heads: int,
+        prediction_dropout: float = 0.0,
     ) -> None:
         super().__init__()
         self.hidden_size = hidden_size
         self.num_predicts = num_predicts
+        self.prediction_dropout = nn.Dropout(prediction_dropout)
         self.fully_connected = nn.Sequential(
             nn.Linear(hidden_size, fully_connected_dim),
             nn.ReLU(),
@@ -112,7 +114,7 @@ class Predictor(nn.Module):
         bsz, seqlen, _ = y.size()
         x = self.fully_connected(y).view(bsz, seqlen, self.num_predicts, self.hidden_size)
         y = y.view(bsz, seqlen, 1, self.hidden_size).expand(bsz, seqlen, self.num_predicts, self.hidden_size)
-        return self.ln_fully_connected(self.last_linear(x + y))
+        return self.prediction_dropout(self.ln_fully_connected(self.last_linear(x + y)))
 
 
 class CPC(nn.Module):
@@ -136,6 +138,7 @@ class CPC(nn.Module):
             cfg.dropout,
             cfg.fully_connected_dim,
             cfg.num_heads,
+            cfg.prediction_dropout,
         )
 
     @property
@@ -154,10 +157,18 @@ class CPC(nn.Module):
         predictions = self.predictor(contextual_past[:, : -self.predictor.num_predicts])
         return predictions, latent_future
 
-    def extract_features(self, x: Tensor) -> Tensor:
-        latent = self.encoder(x).permute(0, 2, 1)
-        contextual, _ = self.auto_regressive(latent)
-        return contextual
+    def extract_features(self, x: Tensor) -> list[Tensor]:
+        """Outputs of each LSTM layer, from the first to the last, each of shape (B, T, hidden_size)."""
+        lstm = self.auto_regressive
+        x = self.encoder(x).permute(0, 2, 1)
+        zeros = x.new_zeros(1, x.shape[0], lstm.hidden_size)
+        outputs = []
+        for weights in lstm.all_weights:  # [w_ih, w_hh, b_ih, b_hh] of each layer
+            flat = torch.cat([w.flatten() for w in weights]).split([w.numel() for w in weights])
+            weights = [f.view_as(w) for f, w in zip(flat, weights, strict=True)]
+            x, _, _ = torch.lstm(x, (zeros, zeros), weights, lstm.bias, 1, 0.0, False, False, lstm.batch_first)
+            outputs.append(x)
+        return outputs
 
     @classmethod
     def from_pretrained(

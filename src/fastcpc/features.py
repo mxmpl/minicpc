@@ -11,7 +11,9 @@ __all__ = ["extract_features"]
 
 @torch.inference_mode()
 def extract_features(model_path: str, manifest: str, output: str) -> None:
-    """Extract features (output of the LSTM) of each file of the manifest, saved as `{output}/{fileid}.pt`.
+    """Extract features (output of each LSTM layer) of each file of the manifest.
+
+    The output of LSTM layer `k` (1-indexed) is saved as `{output}/{k}/{fileid}.pt`.
 
     The model can be a fastcpc checkpoint or a CPC3 checkpoint, local or remote (URL).
     The manifest has the same format as for training (CSV or JSONL, the speaker column is not needed).
@@ -21,7 +23,8 @@ def extract_features(model_path: str, manifest: str, output: str) -> None:
     dest = Path(output).resolve()
     for file in tqdm(read_manifest(manifest)):
         waveform = load_audio(file["path"])
-        features = model.extract_features(waveform.to(device).unsqueeze(0)).squeeze(0).cpu()
-        dest_path = dest / f"{file['fileid']}.pt"
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        torch.save(features, dest_path)
+        layers = model.extract_features(waveform.to(device).unsqueeze(0))
+        for k, features in enumerate(layers, start=1):
+            dest_path = dest / str(k) / f"{file['fileid']}.pt"
+            dest_path.parent.mkdir(parents=True, exist_ok=True)
+            torch.save(features.squeeze(0).cpu(), dest_path)

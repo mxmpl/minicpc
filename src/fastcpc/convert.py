@@ -4,6 +4,10 @@ Two layouts are supported:
 - CPC3 training checkpoints `checkpoint_{epoch}.pt`: {"gEncoder", "cpcCriterion", "optimizer", "best"},
   with the configuration in `checkpoint_args.json` in the same directory.
 - Older CPC_audio / libri-light checkpoints: {"weights", "config"}. They have no prediction network.
+
+Checkpoints from before CPC3 commit 7866bb0 (Oct 2020, e.g. the ZeroSpeech 2021 baselines) have no `last_linear` layer
+in the predictor: it computed `LayerNorm(x + y)` instead of `LayerNorm(last_linear(x + y))`. The layer is then set to
+the identity, which gives exactly the same predictions.
 """
 
 from collections.abc import Mapping
@@ -30,6 +34,7 @@ _CPC3_DEFAULTS = {
     "rnnMode": "transformer",
     "multihead_rnn": False,
     "abspos": False,
+    "dropout": False,
 }
 
 _PREDICTOR_RENAMES = {
@@ -79,6 +84,7 @@ def cpc3_config(args: Mapping[str, Any], *, with_predictor: bool = True) -> dict
         "window_size": args["sizeWindow"],
         "num_predicts": args["nPredicts"],
         "num_lstm_layers": args["nLevelsGRU"],
+        "prediction_dropout": 0.5 if bool(args["dropout"]) else 0.0,
     }
 
 
@@ -116,6 +122,10 @@ def _convert_predictor(criterion: Mapping[str, Tensor]) -> dict[str, Tensor]:
             msg = f"Unexpected key in CPC3 predictor: {key}"
             raise UnsupportedCPC3CheckpointError(msg)
         state_dict["predictor." + _PREDICTOR_RENAMES[key]] = value
+    if "last_linear.weight" not in predictor and "last_linear.bias" not in predictor:  # Before CPC3 7866bb0
+        norm = predictor["ln_ffnetwork.weight"]
+        state_dict["predictor.last_linear.weight"] = torch.eye(norm.shape[0], dtype=norm.dtype)
+        state_dict["predictor.last_linear.bias"] = torch.zeros_like(norm)
     return state_dict
 
 

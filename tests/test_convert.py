@@ -1,5 +1,6 @@
 """Conversion of CPC3 checkpoints, saved with CPC3's own models and `save_checkpoint`."""
 
+import dataclasses
 import json
 from pathlib import Path
 from typing import Any
@@ -29,6 +30,7 @@ def test_cpc3_config_defaults() -> None:
         "window_size": 20480,
         "num_predicts": 12,
         "num_lstm_layers": 1,
+        "prediction_dropout": 0.0,
     }
 
 
@@ -53,11 +55,18 @@ def test_cpc3_config_mapping(hidden: int, window: int, predicts: int, layers: in
         "window_size": window,
         "num_predicts": predicts,
         "num_lstm_layers": layers,
+        "prediction_dropout": 0.0,
     }
 
 
 def test_cpc3_config_recipe() -> None:
     assert CPCConfig(**cpc3_config(cpc3_args(CPCConfig()))) == CPCConfig()
+
+
+@pytest.mark.parametrize(("dropout", "expected"), [(False, 0.0), (True, 0.5)])
+def test_cpc3_config_prediction_dropout(dropout: bool, expected: float) -> None:
+    """CPC3 `--dropout` is nn.Dropout(p=0.5) on the predictions."""
+    assert cpc3_config(cpc3_args(CFG, dropout=dropout))["prediction_dropout"] == expected
 
 
 @pytest.mark.parametrize(
@@ -149,6 +158,33 @@ def test_unknown_predictor_key() -> None:
         cpc3_to_state_dict(checkpoint)
 
 
+def without_last_linear(criterion: Any) -> Any:
+    """CPC3 criterion as before commit 7866bb0: no `last_linear` in the predictor, i.e. `LayerNorm(x + y)`."""
+    criterion.wPrediction.predictor[0].last_linear = torch.nn.Identity()
+    return criterion
+
+
+def test_converted_without_last_linear() -> None:
+    torch.manual_seed(0)
+    model, criterion = build_cpc3(cpc3_args(CFG))
+    criterion = without_last_linear(criterion)
+    assert not any("last_linear" in key for key in criterion.state_dict())
+    state_dict = cpc3_to_state_dict({"gEncoder": model.state_dict(), "cpcCriterion": criterion.state_dict()})
+    assert state_dict.keys() == CPC(CFG).state_dict().keys()
+    assert torch.equal(state_dict["predictor.last_linear.weight"], torch.eye(CFG.hidden_size))
+    assert torch.equal(state_dict["predictor.last_linear.bias"], torch.zeros(CFG.hidden_size))
+
+
+@pytest.mark.parametrize("key", ["weight", "bias"])
+def test_partial_last_linear(key: str) -> None:
+    """Only a fully missing `last_linear` is filled in: half of it is an error, not an identity."""
+    checkpoint = cpc3_checkpoint(cpc3_args(CFG))
+    del checkpoint["cpcCriterion"][f"wPrediction.predictor.0.last_linear.{key}"]
+    model = CPC(CFG)
+    with pytest.raises(RuntimeError, match=f"last_linear.{key}"):
+        model.load_state_dict(cpc3_to_state_dict(checkpoint))
+
+
 def test_non_multihead_predictor() -> None:
     with pytest.raises(UnsupportedCPC3CheckpointError, match="single-layer multihead"):
         cpc3_to_state_dict(cpc3_checkpoint(cpc3_args(CFG, multihead_rnn=False)))
@@ -172,7 +208,7 @@ def assert_matches_cpc3(model: CPC, cpc3_model: Any, cpc3_criterion: Any | None)
     x = torch.randn(2, 1, CFG.window_size)
     with torch.no_grad():
         context, latent, _ = cpc3_model(x, None)
-        torch.testing.assert_close(model.extract_features(x), context, atol=1e-5, rtol=1e-5)
+        torch.testing.assert_close(model.extract_features(x)[-1], context, atol=1e-5, rtol=1e-5)
         predictions, latent_future = model(x, x)
         torch.testing.assert_close(latent_future, latent, atol=1e-5, rtol=1e-5)
         if cpc3_criterion is not None:
@@ -200,6 +236,19 @@ def test_from_pretrained_cpc3_explicit_args(cpc3_run: tuple[Path, Any, Any, dict
 def test_from_pretrained_cpc3_overrides(cpc3_run: tuple[Path, Any, Any, dict[str, Any]]) -> None:
     path, *_ = cpc3_run
     assert not CPC.from_pretrained(path, dropout=0.0).cfg.dropout
+
+
+def test_from_pretrained_cpc3_without_last_linear(tmp_path: Path) -> None:
+    """Pre-7866bb0 checkpoints (e.g. ZeroSpeech 2021 baselines) give the same predictions as the CPC3 code then."""
+    args = cpc3_args(CFG, dropout=True)
+    torch.manual_seed(0)
+    cpc3_model, criterion = build_cpc3(args)
+    perturb_(cpc3_model, criterion)
+    criterion = without_last_linear(criterion)
+    path = save_cpc3_checkpoint(tmp_path, cpc3_model, criterion, args, epoch=3)
+    model = CPC.from_pretrained(path)
+    assert model.cfg == dataclasses.replace(CFG, prediction_dropout=0.5)
+    assert_matches_cpc3(model, cpc3_model.eval(), criterion.eval())
 
 
 def test_from_pretrained_cpc3_unsupported(tmp_path: Path) -> None:

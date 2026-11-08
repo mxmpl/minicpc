@@ -18,6 +18,7 @@ class CPCConfig:
     fully_connected_dim: int = 2048
     num_heads: int = 8
     dropout: float = 0.1
+    prediction_dropout: float = 0.0  # On the predictions (CPC3 `--dropout`: 0.5)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CPCConfig":

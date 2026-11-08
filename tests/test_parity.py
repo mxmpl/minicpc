@@ -109,7 +109,7 @@ def test_forward(cfg: CPCConfig, batch_size: int, seed: int) -> None:
         predictions, latent_future = model(x, x)
         ref_predictions = cpc3_predictions(cpc3_crit, context)
         torch.testing.assert_close(latent_future, latent, atol=ATOL, rtol=0)
-        torch.testing.assert_close(model.extract_features(x), context, atol=ATOL, rtol=0)
+        torch.testing.assert_close(model.extract_features(x)[-1], context, atol=ATOL, rtol=0)
         torch.testing.assert_close(predictions, ref_predictions, atol=ATOL, rtol=0)
 
 
