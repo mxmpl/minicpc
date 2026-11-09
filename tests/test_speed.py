@@ -166,3 +166,45 @@ def test_memory_efficient_attention(hidden_size: int, dtype: torch.dtype) -> Non
     tolerance = 1e-4 if dtype == torch.float32 else 5e-2
     for a, e in zip(run(SDPBackend.EFFICIENT_ATTENTION), run(SDPBackend.MATH), strict=True):
         torch.testing.assert_close(a, e, atol=tolerance, rtol=tolerance)
+
+
+@needs_cuda
+@pytest.mark.usefixtures("strict_fp32")
+@pytest.mark.parametrize("dtype", [None, torch.bfloat16, torch.float16])
+def test_graphed_lstm_matches_eager(monkeypatch: pytest.MonkeyPatch, dtype: torch.dtype | None) -> None:
+    """The CUDA-graphed LSTM gives the outputs and gradients of the eager one, and is replayed only for training
+    batches of the captured shape: evaluation and other batch sizes run the eager LSTM."""
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(including_emulation=False):
+        pytest.skip("no native bf16")
+    cfg = dataclasses.replace(TINY, dropout=0.0)
+    torch.manual_seed(0)
+    model = CPC(cfg).to(CUDA)
+    x = torch.randn(4, 1, cfg.window_size, device=CUDA)
+    with torch.no_grad():
+        weights = tuple(torch.randn_like(output.float()) for output in model(x, x))
+
+    def run(batch: torch.Tensor) -> list[torch.Tensor]:
+        with torch.autocast("cuda", dtype or torch.float32, enabled=dtype is not None):
+            outputs = model(batch, batch)
+        loss = sum((output.float() * weight[: len(batch)]).sum() for output, weight in zip(outputs, weights))
+        return [output.detach().float() for output in outputs] + list(
+            torch.autograd.grad(loss, list(model.parameters()))
+        )
+
+    expected = run(x)
+    keys = model.state_dict().keys()
+    model.graph_auto_regressive(4, dtype)
+    assert model.state_dict().keys() == keys
+    eager_calls = []
+    eager_forward = model.auto_regressive.forward
+    monkeypatch.setattr(model.auto_regressive, "forward", lambda *a: eager_calls.append(1) or eager_forward(*a))
+    tolerance = 1e-5 if dtype is None else 1e-2
+    for _ in range(2):  # Replays
+        for a, e in zip(run(x), expected, strict=True):
+            torch.testing.assert_close(a, e, atol=tolerance, rtol=tolerance)
+    assert not eager_calls
+    run(x[:2])
+    assert len(eager_calls) == 1
+    with torch.no_grad():
+        model.eval()(x, x)
+    assert len(eager_calls) == 2

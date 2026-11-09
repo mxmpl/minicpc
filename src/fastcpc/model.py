@@ -118,6 +118,59 @@ class Predictor(nn.Module):
         return self.prediction_dropout(self.ln_fully_connected(self.last_linear(x + y)))
 
 
+class GraphedLSTM:
+    """Forward and backward of an LSTM captured in CUDA graphs, for inputs of one shape under one autocast state."""
+
+    def __init__(self, lstm: nn.LSTM, shape: tuple[int, ...], dtype: torch.dtype | None, num_warmup: int = 3) -> None:
+        self.lstm = lstm
+        self.dtype = dtype
+        self.params = tuple(lstm.parameters())
+        self.static_input = torch.zeros(shape, device=self.params[0].device, requires_grad=True)
+        stream = torch.cuda.Stream()  # Warmup (cuDNN workspaces, autotuning) outside the default stream, as capture
+        stream.wait_stream(torch.cuda.current_stream())
+        with torch.cuda.stream(stream):
+            for _ in range(num_warmup):
+                output = self.eager(self.static_input)
+                torch.autograd.grad(output, (self.static_input, *self.params), torch.ones_like(output))
+            del output  # Its autograd nodes belong to the warmup stream: the capture must not reuse them
+        torch.cuda.current_stream().wait_stream(stream)
+        self.forward_graph, self.backward_graph = torch.cuda.CUDAGraph(), torch.cuda.CUDAGraph()
+        with torch.cuda.graph(self.forward_graph, capture_error_mode="thread_local"):
+            output = self.eager(self.static_input)
+        self.static_grad_output = torch.empty_like(output)
+        with torch.cuda.graph(self.backward_graph, pool=self.forward_graph.pool(), capture_error_mode="thread_local"):
+            self.static_grads = torch.autograd.grad(output, (self.static_input, *self.params), self.static_grad_output)
+        self.static_output = output.detach()  # Same memory, without the captured autograd graph
+
+    def eager(self, x: Tensor) -> Tensor:
+        with torch.autocast(x.device.type, self.dtype, enabled=self.dtype is not None, cache_enabled=False):
+            return self.lstm(x)[0]
+
+    def matches(self, x: Tensor) -> bool:
+        device = x.device.type
+        cast_dtype = torch.get_autocast_dtype(device) if torch.is_autocast_enabled(device) else None
+        return x.shape == self.static_input.shape and x.dtype == self.static_input.dtype and cast_dtype == self.dtype
+
+    def __call__(self, x: Tensor) -> Tensor:
+        return _ReplayLSTM.apply(self, x, *self.params)
+
+
+class _ReplayLSTM(torch.autograd.Function):
+    @staticmethod
+    def forward(ctx: Any, graphed: GraphedLSTM, x: Tensor, *params: Tensor) -> Tensor:
+        ctx.graphed = graphed
+        graphed.static_input.copy_(x)
+        graphed.forward_graph.replay()
+        return graphed.static_output.clone()
+
+    @staticmethod
+    def backward(ctx: Any, *grad_outputs: Tensor) -> tuple[Tensor | None, ...]:
+        graphed = ctx.graphed
+        graphed.static_grad_output.copy_(grad_outputs[0])
+        graphed.backward_graph.replay()
+        return (None, *(grad.clone() for grad in graphed.static_grads))
+
+
 class CPC(nn.Module):
     def __init__(self, cfg: CPCConfig | None = None) -> None:
         super().__init__()
@@ -141,6 +194,20 @@ class CPC(nn.Module):
             cfg.num_heads,
             cfg.prediction_dropout,
         )
+        self._graphed_auto_regressive: GraphedLSTM | None = None  # Not a submodule: same state dict keys
+
+    def graph_auto_regressive(self, batch_size: int, dtype: torch.dtype | None) -> None:
+        self._graphed_auto_regressive = GraphedLSTM(
+            self.auto_regressive,
+            (batch_size, self.window_size // self.downsampling_factor, self.cfg.hidden_size),
+            dtype,
+        )
+
+    def _auto_regressive(self, x: Tensor) -> Tensor:
+        graphed = self._graphed_auto_regressive
+        if graphed is not None and self.training and torch.is_grad_enabled() and graphed.matches(x):
+            return graphed(x)
+        return self.auto_regressive(x)[0]
 
     @property
     def downsampling_factor(self) -> int:
@@ -154,7 +221,7 @@ class CPC(nn.Module):
             assert past.shape[2] == future.shape[2] == self.window_size
             latent = self.encoder(torch.cat((past, future), dim=0)).permute(0, 2, 1)
             latent_past, latent_future = torch.tensor_split(latent, 2, dim=0)
-        contextual_past, _ = self.auto_regressive(latent_past)
+        contextual_past = self._auto_regressive(latent_past)
         predictions = self.predictor(contextual_past[:, : -self.predictor.num_predicts])
         return predictions, latent_future
 

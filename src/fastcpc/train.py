@@ -12,7 +12,7 @@ from torch.utils.data import DataLoader
 from tqdm import tqdm
 
 from .config import Config
-from .data import SameSpeakerBatchSampler, build_dataloader
+from .data import SameSpeakerBatchSampler, build_dataloader, local_batch_size
 from .loss import InfoNCELoss
 from .model import CONFIG_FILE, CPC
 from .utils import (
@@ -138,6 +138,8 @@ def train(cfg: Config) -> None:
             epoch, step, batch_index = ckpt["epoch"], ckpt["step"], ckpt["batch_index"]
             if env.is_main:
                 tqdm.write(f"Resuming from {ckpt_path}: epoch {epoch + 1}, step {step}")
+        if cfg.compile and device.type == "cuda":
+            model.graph_auto_regressive(local_batch_size(cfg.batch_size, env.world_size), dtype)
         ddp_model = model if env.world_size == 1 else DistributedDataParallel(model)
 
         def save_checkpoint(*, mid_epoch: bool) -> None:
