@@ -119,7 +119,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.2.3" },
     { name = "orjson", specifier = ">=3.13.0" },
     { name = "polars", specifier = ">=1.24.0" },
-    { name = "sox-effects", path = "../sox_effects/dist/sox_effects-0.1.0-cp310-abi3-linux_x86_64.whl" },
+    { name = "sox-effects", specifier = ">=0.1.0" },
     { name = "torch", specifier = ">=2.11.0" },
     { name = "torchaudio", specifier = ">=2.11.1" },
     { name = "torchcodec", specifier = ">=0.17.0" },
@@ -775,16 +775,13 @@ wheels = [
 [[package]]
 name = "sox-effects"
 version = "0.1.0"
-source = { path = "../sox_effects/dist/sox_effects-0.1.0-cp310-abi3-linux_x86_64.whl" }
-dependencies = [
-    { name = "torch" },
-]
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/f0/2e/530c9d322331b5b16aa004e055d7f5d09acdfa79bd43158a7acad06ce5b6/sox_effects-0.1.0.tar.gz", hash = "sha256:5e654f59a191ec96722342783d021f7edf23f3eb9cdde91238195a7efce76767", size = 59307, upload-time = "2026-11-09T10:14:11.948Z" }
 wheels = [
-    { filename = "sox_effects-0.1.0-cp310-abi3-linux_x86_64.whl", hash = "sha256:b82ef374090b5eb5ec1a87ad62c1db81946f8856a73287ebd0078b5739a3b028" },
+    { url = "https://files.pythonhosted.org/packages/43/6a/0f9bd0600a7a94e82ca804335e91be4df24db31f74b534e5593f026a0073/sox_effects-0.1.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:36425d0d0cd0de9a453aed6b04b86576e53549c955038798eee0b6e8895f421a", size = 67356, upload-time = "2026-11-09T10:14:08.245Z" },
+    { url = "https://files.pythonhosted.org/packages/b4/ba/7125f34c0104728b028bc4d903d03e1b4f759112f8501759b2a82125b9cf/sox_effects-0.1.0-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c017e01819393c2d886e330594fe4551f8dccc6d73108e2e6dc5d23e45e7014a", size = 73906, upload-time = "2026-11-09T10:14:09.545Z" },
+    { url = "https://files.pythonhosted.org/packages/b3/4d/24840d97d428ba3717f5f0167bcc44b2a37305a5c5c23f3c736f716fc211/sox_effects-0.1.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9cfced41e005fcaf281e9b6c13668fa1d7f6950f1e69de77c0e83d3efb4a9488", size = 78018, upload-time = "2026-11-09T10:14:10.78Z" },
 ]
-
-[package.metadata]
-requires-dist = [{ name = "torch", specifier = ">=2.10" }]
 
 [[package]]
 name = "sympy"
