@@ -22,8 +22,8 @@ Run `python -m fastcpc` with one of two subcommands:
   `srun --ntasks-per-node 8 --gpus-per-task 1 python -m fastcpc train config.toml`. `batch_size` is the global batch,
   split evenly over the GPUs. Batches are made of groups of `group_size` windows (8, as CPC3) from one speaker, which
   draw their negatives among themselves; whatever the number of GPUs. Resuming needs the same number of GPUs.
-- `python -m fastcpc extract model manifest output`: extract features (one subdirectory `output/{k}` per LSTM layer
-  `k`)with a pretrained model (fastcpc or CPC3, local path, URL or registered name). Run this before ABX evaluation.
+- `python -m fastcpc extract model manifest output`: extract features (subdirectory `output/0` for the output of the
+  convolutional encoder, and one subdirectory `output/{k}` per LSTM layer `k`) with a pretrained model (fastcpc or CPC3, local path, URL or registered name). Run this before ABX evaluation.
 
 The training configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required. The model
 architecture goes in an optional `[model]` table. See the [defaults](./src/fastcpc/config.py) and the two shipped

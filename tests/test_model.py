@@ -72,8 +72,9 @@ def test_shapes(cfg: CPCConfig) -> None:
         assert predictions.shape == (2, num_frames - cfg.num_predicts, cfg.num_predicts, cfg.hidden_size)
         assert latent.shape == (2, num_frames, cfg.hidden_size)
         layers = model.extract_features(x)
-        assert len(layers) == cfg.num_lstm_layers
+        assert len(layers) == 1 + cfg.num_lstm_layers
         assert all(layer.shape == (2, num_frames, cfg.hidden_size) for layer in layers)
+        torch.testing.assert_close(layers[0], model.encoder(x).permute(0, 2, 1))
         torch.testing.assert_close(layers[-1], model.auto_regressive(model.encoder(x).permute(0, 2, 1))[0])
 
 

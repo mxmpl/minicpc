@@ -248,11 +248,11 @@ def test_extract_features(tmp_path: Path, make_corpus: MakeCorpus) -> None:
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(output))
     from fastcpc.data import load_audio, read_manifest
 
-    assert sorted(p.name for p in output.iterdir()) == [str(k) for k in range(1, TINY.num_lstm_layers + 1)]
+    assert sorted(p.name for p in output.iterdir()) == sorted(str(k) for k in range(TINY.num_lstm_layers + 1))
     for file in read_manifest(manifest):
         with torch.no_grad():
             expected = model.extract_features(load_audio(file["path"]).unsqueeze(0))
-        for k, layer in enumerate(expected, start=1):
+        for k, layer in enumerate(expected):
             features = torch.load(output / str(k) / f"{file['fileid']}.pt", weights_only=True)
             assert features.shape == (file["num_samples"] // 160, TINY.hidden_size)
             torch.testing.assert_close(features, layer.squeeze(0))
@@ -267,7 +267,7 @@ def test_extract_features_nested_ids(tmp_path: Path, make_corpus: MakeCorpus) ->
     lines = manifest.read_text(encoding="utf-8").splitlines()
     manifest.write_text("\n".join([lines[0], "sub/dir/" + lines[1]]) + "\n", encoding="utf-8")
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(tmp_path / "features"))
-    assert (tmp_path / "features" / "1" / "sub" / "dir" / "spk-0.pt").is_file()
+    assert (tmp_path / "features" / "0" / "sub" / "dir" / "spk-0.pt").is_file()
 
 
 # Command line

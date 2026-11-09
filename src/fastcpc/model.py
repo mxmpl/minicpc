@@ -159,11 +159,14 @@ class CPC(nn.Module):
         return predictions, latent_future
 
     def extract_features(self, x: Tensor) -> list[Tensor]:
-        """Outputs of each LSTM layer, from the first to the last, each of shape (B, T, hidden_size)."""
+        """Output of the convolutional encoder, then of each LSTM layer from the first to the last.
+
+        Returns `1 + num_lstm_layers` tensors, each of shape (B, T, hidden_size).
+        """
         lstm = self.auto_regressive
         x = self.encoder(x).permute(0, 2, 1)
         zeros = x.new_zeros(1, x.shape[0], lstm.hidden_size)
-        outputs = []
+        outputs = [x]
         for weights in lstm.all_weights:  # [w_ih, w_hh, b_ih, b_hh] of each layer
             flat = torch.cat([w.flatten() for w in weights]).split([w.numel() for w in weights])
             weights = [f.view_as(w) for f, w in zip(flat, weights, strict=True)]
