@@ -179,7 +179,7 @@ def train(cfg: Config) -> None:
             + [f"acc_{k}" for k in range(cfg.model.num_predicts)],
             device=device,
         )
-        if env.is_main and cfg.profile_step is not None and step < cfg.profile_step:
+        if env.is_main and step < cfg.profile_step:
             profiler = stack.enter_context(build_profiler(cfg.dir, device, cfg.profile_step - step))
         else:
             profiler = None

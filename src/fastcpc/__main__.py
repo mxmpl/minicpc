@@ -1,6 +1,11 @@
 import argparse
 from importlib.metadata import version
 
+from .config import read_config
+from .features import extract_features
+from .registry import PRETRAINED
+from .train import train
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Train CPC fast")
@@ -13,21 +18,13 @@ def main() -> None:
     extract_parser.add_argument("manifest", type=str, help="path to the manifest file (CSV or JSONL)")
     extract_parser.add_argument("output", type=str, help="path to the output directory")
     subparsers.add_parser("list", description="List the registered pretrained models")
-
     args = parser.parse_args()
 
     if args.command == "train":
-        from .config import read_config
-        from .train import train
-
         train(read_config(args.config))
     elif args.command == "extract":
-        from .features import extract_features
-
         extract_features(args.model, args.manifest, args.output)
     elif args.command == "list":
-        from .registry import PRETRAINED
-
         width = max(map(len, PRETRAINED))
         for name, entry in PRETRAINED.items():
             print(f"{name:<{width}}  {entry.description}\n{'':<{width}}  {entry.url}")
