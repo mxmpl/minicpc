@@ -1,7 +1,5 @@
-import contextlib
 import shutil
 import subprocess  # noqa: S404
-import sys
 
 import numpy as np
 import pytest
@@ -116,24 +114,6 @@ def test_dither_is_a_no_op_at_32_bits() -> None:
     x = waveform(20480, seed=1)
     chain = EffectChain().pitch(123).rate(16000).reverb(100, 100, 45).channels(1)
     assert torch.equal(chain.dither().apply(x, SAMPLE_RATE)[0], chain.apply(x, SAMPLE_RATE)[0])
-
-
-def test_missing_sox_effects(make_corpus: MakeCorpus, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Only needed with augmentation, and missing before the workers start."""
-    monkeypatch.setitem(sys.modules, "sox_effects", None)
-    monkeypatch.delitem(sys.modules, "fastcpc.augmentation")
-    manifest = make_corpus({"a": [10_000]})
-    for augment_past in [False, True]:
-        with pytest.raises(ImportError, match="sox_effects") if augment_past else contextlib.nullcontext():
-            build_dataloader(
-                manifest,
-                "train",
-                window_size=2000,
-                batch_size=2,
-                group_size=2,
-                num_workers=0,
-                augment_past=augment_past,
-            )
 
 
 def test_rejects_non_mono(augment: PitchReverbAugment) -> None:

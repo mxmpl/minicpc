@@ -13,7 +13,7 @@ import pytest
 import torch
 from conftest import TINY, MakeCorpus
 
-import fastcpc.features
+import fastcpc.__main__
 import fastcpc.train
 from fastcpc.__main__ import main
 from fastcpc.config import Config, CPCConfig
@@ -280,7 +280,7 @@ def run_main(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
 
 def test_cli_train(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls = []
-    monkeypatch.setattr(fastcpc.train, "train", calls.append)
+    monkeypatch.setattr(fastcpc.__main__, "train", calls.append)
     config = tmp_path / "cpc.toml"
     config.write_text('workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
     run_main(monkeypatch, "train", str(config))
@@ -289,7 +289,7 @@ def test_cli_train(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def test_cli_extract(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
-    monkeypatch.setattr(fastcpc.features, "extract_features", lambda *args: calls.append(args))
+    monkeypatch.setattr(fastcpc.__main__, "extract_features", lambda *args: calls.append(args))
     run_main(monkeypatch, "extract", "model.pt", "manifest.csv", "out")
     assert calls == [("model.pt", "manifest.csv", "out")]
 
