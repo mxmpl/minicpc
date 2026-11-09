@@ -91,6 +91,22 @@ nvtx = [
 ]
 
 [[package]]
+name = "fastabx"
+version = "0.10.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+    { name = "polars" },
+    { name = "torch" },
+    { name = "torchdtw" },
+    { name = "tqdm" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/e7/f1/be8cb984a5e1c91c4080d8a266019562c8b40e9751f984b9b9e7af2fa0a3/fastabx-0.10.0.tar.gz", hash = "sha256:495fb2751f41162e707264d1c459f8bc21c758dd6d9972c86582a3715609c4fe", size = 485706, upload-time = "2026-11-06T17:39:43.533Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/a5/a2/08609b5baccbbfff20bea8e1dd959e7050c8633ce0a1ca09ba50b96ef95b/fastabx-0.10.0-py3-none-any.whl", hash = "sha256:116ba6ad898387d127f7bb08b878bd99334469a783f09b9c4f20bab53b5b4b58", size = 46100, upload-time = "2026-11-06T17:39:42.362Z" },
+]
+
+[[package]]
 name = "fastcpc"
 version = "0.1.0"
 source = { editable = "." }
@@ -108,6 +124,7 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "fastabx" },
     { name = "hypothesis" },
     { name = "prek" },
     { name = "pytest" },
@@ -128,6 +145,7 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "fastabx", specifier = ">=0.10.0" },
     { name = "hypothesis", specifier = ">=6.170.15" },
     { name = "prek", specifier = ">=0.5.10" },
     { name = "pytest", specifier = ">=9.2.0" },
@@ -868,6 +886,20 @@ wheels = [
     { url = "https://files.pythonhosted.org/packages/a1/38/e27754be64b351b99d16e146c27fe1c8ef0abdd92186d33282afbf81801e/torchcodec-0.17.0-cp314-cp314t-macosx_14_0_arm64.whl", hash = "sha256:7c6004dbeb27a9e58bad0b3d10b4d7f7cda4407c0f10ba45a5a2ebd60aa33dbe", size = 4223965, upload-time = "2026-09-30T12:53:17.46Z" },
     { url = "https://files.pythonhosted.org/packages/3f/6e/838b73f42dcc8d892bba0b6f278f3ea7db577bce28b30b7306ae02224043/torchcodec-0.17.0-cp314-cp314t-manylinux_2_27_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:8806e967d598d0d8ff0214837d9fb7565f06c7676f56ec172d5c57574e59d5b8", size = 8858951, upload-time = "2026-09-30T12:53:19.286Z" },
     { url = "https://files.pythonhosted.org/packages/a8/6a/3e1cad0310001fb50a222406f16c983c7bf1dbdbae73ae26c63288ddc308/torchcodec-0.17.0-cp314-cp314t-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:7d58e5211ed6f04aca2bd57e6a6104f9993ceb36a290db31de3f4e6096148f0b", size = 9975758, upload-time = "2026-09-30T12:53:21.471Z" },
+]
+
+[[package]]
+name = "torchdtw"
+version = "0.4.2"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "torch" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/18/38/c443c7856f972372f6b76020bfefe01f4abdcab9e91afd4e9649e7e6ef6b/torchdtw-0.4.2.tar.gz", hash = "sha256:62ceaf0e54e46b6250a6f507dcf266597d9a48a336caea0494e2f411614d82d9", size = 67570, upload-time = "2026-10-05T16:28:53.746Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/13/59/64249d5c8beb2520417637fb53fa602af592be230799dcb24400c6806b04/torchdtw-0.4.2-cp312-abi3-macosx_14_0_arm64.whl", hash = "sha256:653cc7b3812c62c3f23ff2f59b26c9c4e1952fd3d60fac36a9be66408b1680de", size = 102060, upload-time = "2026-10-05T16:28:50.295Z" },
+    { url = "https://files.pythonhosted.org/packages/51/af/90ccffa38ce679db5a40608a8df70b5792c7b8a330b9eb4c12ba08601c5e/torchdtw-0.4.2-cp312-abi3-manylinux_2_34_x86_64.whl", hash = "sha256:b03b8ca61a3ef64647c29bee61364f9dd399c85c16baed9624f2e02da57d0f1e", size = 1989071, upload-time = "2026-10-05T16:28:51.35Z" },
+    { url = "https://files.pythonhosted.org/packages/9b/c4/cb272c9b14eb69d559cd73b6f813e3a55db46a04099bc4594930bf5331c2/torchdtw-0.4.2-cp312-abi3-win_amd64.whl", hash = "sha256:eaa58b50d907289fda94c3c1de5609269b89cc8f1927c063489e2d907cc7a948", size = 74961, upload-time = "2026-10-05T16:28:52.461Z" },
 ]
 
 [[package]]
