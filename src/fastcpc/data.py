@@ -91,7 +91,7 @@ class AudioWindowDataset(Dataset):
         self.window_size = window_size
         self.transform = transform
 
-    def __getitem__(self, key: WindowKey) -> tuple[Tensor, ...]:  # ty: ignore[invalid-method-override]
+    def __getitem__(self, key: WindowKey) -> tuple[Tensor, ...]:  # ty: ignore[lost-keyword-for-regular-parameter]
         file_index, offset, seed = key
         waveform = load_audio(self.files[file_index]["path"], offset, self.window_size)
         if self.transform is None:

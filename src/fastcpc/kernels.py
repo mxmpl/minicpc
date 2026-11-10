@@ -153,17 +153,17 @@ def _negative_logits_backward(
 def _setup_context(ctx: torch.autograd.function.FunctionCtx, inputs: tuple, output: Tensor) -> None:
     predictions, latent, indices, tf32 = inputs
     ctx.save_for_backward(predictions, latent, indices)
-    ctx.tf32 = tf32  # ty: ignore[unresolved-attribute]
+    ctx.tf32 = tf32  # ty: ignore[missing-attribute]
 
 
 def _backward(ctx: torch.autograd.function.FunctionCtx, grad: Tensor) -> tuple[Tensor, Tensor, None, None]:
-    predictions, latent, indices = ctx.saved_tensors  # ty: ignore[unresolved-attribute]
+    predictions, latent, indices = ctx.saved_tensors  # ty: ignore[missing-attribute]
     grad_predictions, grad_latent = _negative_logits_backward(
         grad.contiguous(),
         predictions,
         latent,
         indices,
-        ctx.tf32,  # ty: ignore[unresolved-attribute]
+        ctx.tf32,  # ty: ignore[missing-attribute]
     )
     return grad_predictions, grad_latent, None, None
 
