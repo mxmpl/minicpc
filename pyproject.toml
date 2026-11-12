@@ -18,10 +18,13 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "fastabx>=0.10.0",
   "hypothesis>=6.170.15",
   "prek>=0.5.10",
   "pytest>=9.2.0",
+]
+abx = [
+  "fastabx>=0.10.0",
+  "filelock>=4.2.9",
 ]
 
 [build-system]

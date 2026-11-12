@@ -123,8 +123,11 @@ dependencies = [
 ]
 
 [package.dev-dependencies]
-dev = [
+abx = [
     { name = "fastabx" },
+    { name = "filelock" },
+]
+dev = [
     { name = "hypothesis" },
     { name = "prek" },
     { name = "pytest" },
@@ -144,8 +147,11 @@ requires-dist = [
 ]
 
 [package.metadata.requires-dev]
-dev = [
+abx = [
     { name = "fastabx", specifier = ">=0.10.0" },
+    { name = "filelock", specifier = ">=4.2.9" },
+]
+dev = [
     { name = "hypothesis", specifier = ">=6.170.15" },
     { name = "prek", specifier = ">=0.5.10" },
     { name = "pytest", specifier = ">=9.2.0" },

@@ -10,8 +10,10 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
+import orjson
 import torch
 from fastabx import zerospeech_abx
+from filelock import FileLock
 from tqdm import tqdm
 
 from fastcpc import CPC
@@ -40,9 +42,24 @@ def get_model_name(path_model: str | PathLike) -> str:
     if isinstance(path_model, str) and is_url(path_model):
         return Path(urlparse(path_model).path).stem
     path = Path(path_model).resolve()
+    if re.fullmatch(r"checkpoint_\d+", path.stem):  # CPC3: <condition>/<split>/checkpoint_<epoch>.pt
+        return f"{path.parent.parent.name}/{path.parent.name}"
     if re.fullmatch(r"epoch_\d+|checkpoint", path.stem):
         return f"{path.parent.name}-{path.stem}"
     return path.stem
+
+
+def already_scored(path_jsonl: Path, model: str, item: str) -> bool:
+    if not path_jsonl.is_file():
+        return False
+    with FileLock(path_jsonl.with_suffix(".jsonl.lock")), path_jsonl.open("rb") as f:
+        return any((r := orjson.loads(line))["model"] == model and r["item"] == item for line in f if line.strip())
+
+
+def append_jsonl(path_jsonl: Path, lines: list[dict]) -> None:
+    with FileLock(path_jsonl.with_suffix(".jsonl.lock")), path_jsonl.open("ab") as f:
+        for infos in lines:
+            write_jsonl(f, infos)
 
 
 def main(
@@ -56,8 +73,13 @@ def main(
     max_size_group: int = 10,
     max_x_across: int = 5,
 ) -> None:
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     name = get_model_name(path_model)
+    path_scores = Path(path_scores)
+    path_jsonl = path_scores / "scores.jsonl"
+    if already_scored(path_jsonl, name, path_item.stem):
+        print(f"{name}: {path_item.stem} already scored, skipping")
+        return
+    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
     model = CPC.from_pretrained(path_model).to(device)
     dest = Path(path_features).resolve()
     files = find_files(path_audio)
@@ -73,11 +95,12 @@ def main(
                 torch.save(features.squeeze(0).cpu(), dest_path)
 
     path_scores.mkdir(exist_ok=True, parents=True)
+    results = []
     for layer in range(num_layers):
         for speaker in ("within", "across"):
             print(f"Layer {layer}, {speaker} speaker")
             metric = f"abx_{speaker}_speaker_{context}_context"
-            path_csv = path_scores / f"details_{name}_{layer}_{metric}.csv"
+            path_csv = path_scores / f"details_{name.replace('/', '_')}_{path_item.stem}_{layer}_{metric}.csv"
             score = zerospeech_abx(
                 path_item,
                 dest / str(layer),
@@ -91,12 +114,11 @@ def main(
             with path_csv.open("rb") as src, gzip.open(path_csv.with_suffix(".csv.gz"), "wb") as dst:
                 shutil.copyfileobj(src, dst)
             path_csv.unlink()
-            infos = {"model": name, "item": path_item.stem, "layer": layer, "metric": metric, "score": score}
-            with (path_scores / "scores.jsonl").open("ab") as f:
-                write_jsonl(f, infos)
+            results.append({"model": name, "item": path_item.stem, "layer": layer, "metric": metric, "score": score})
         shutil.rmtree(dest / str(layer))
     with contextlib.suppress(OSError):
         dest.rmdir()
+    append_jsonl(path_jsonl, results)
 
 
 if __name__ == "__main__":
