@@ -372,7 +372,7 @@ requires-dist = [
     { name = "numpy", specifier = ">=2.2.3" },
     { name = "orjson", specifier = ">=3.13.0" },
     { name = "polars", specifier = ">=1.24.0" },
-    { name = "sox-effects", specifier = ">=0.1.0" },
+    { name = "sox-effects", specifier = ">=0.2.0" },
     { name = "torch", specifier = ">=2.11.0" },
     { name = "torchaudio", specifier = ">=2.11.0" },
     { name = "torchcodec", specifier = ">=0.17.0" },
@@ -798,13 +798,13 @@ wheels = [
 
 [[package]]
 name = "sox-effects"
-version = "0.1.0"
+version = "0.2.0"
 source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/f0/2e/530c9d322331b5b16aa004e055d7f5d09acdfa79bd43158a7acad06ce5b6/sox_effects-0.1.0.tar.gz", hash = "sha256:5e654f59a191ec96722342783d021f7edf23f3eb9cdde91238195a7efce76767", size = 59307, upload-time = "2026-11-09T10:14:11.948Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/55/04/b032030403b1cfd3bf917cb956ef672e7eeae0947a3edbe77c5cb2cb5d6f/sox_effects-0.2.0.tar.gz", hash = "sha256:83b7c1d9547b061bc451357a596f0e79d291a7cd2bdc03e892e0966766d63f90", size = 65073, upload-time = "2026-12-02T13:39:32.151Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/43/6a/0f9bd0600a7a94e82ca804335e91be4df24db31f74b534e5593f026a0073/sox_effects-0.1.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:36425d0d0cd0de9a453aed6b04b86576e53549c955038798eee0b6e8895f421a", size = 67356, upload-time = "2026-11-09T10:14:08.245Z" },
-    { url = "https://files.pythonhosted.org/packages/b4/ba/7125f34c0104728b028bc4d903d03e1b4f759112f8501759b2a82125b9cf/sox_effects-0.1.0-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:c017e01819393c2d886e330594fe4551f8dccc6d73108e2e6dc5d23e45e7014a", size = 73906, upload-time = "2026-11-09T10:14:09.545Z" },
-    { url = "https://files.pythonhosted.org/packages/b3/4d/24840d97d428ba3717f5f0167bcc44b2a37305a5c5c23f3c736f716fc211/sox_effects-0.1.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9cfced41e005fcaf281e9b6c13668fa1d7f6950f1e69de77c0e83d3efb4a9488", size = 78018, upload-time = "2026-11-09T10:14:10.78Z" },
+    { url = "https://files.pythonhosted.org/packages/6a/ee/9fc5e42f08b279a8ae809264081130e206547626d7b9e885cf93be3bc060/sox_effects-0.2.0-cp312-abi3-macosx_11_0_arm64.whl", hash = "sha256:fa77b590a59db5b68a9378f001a71a6217ec6286e717c7c2666a082806d16d2d", size = 72372, upload-time = "2026-12-02T13:39:28.726Z" },
+    { url = "https://files.pythonhosted.org/packages/94/56/5cd9607469604013bfcddd50e9ae77f580a4245511d42fe3ae034df9e9ce/sox_effects-0.2.0-cp312-abi3-manylinux_2_26_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:871748bee69aca62d99d8db4cdb0a3b199df5365d8407f2980ac6b26424a58cd", size = 78235, upload-time = "2026-12-02T13:39:29.829Z" },
+    { url = "https://files.pythonhosted.org/packages/d1/b7/b9b76c810b325c3b35240c263183d11d592f1fd6b797a538a59817012d28/sox_effects-0.2.0-cp312-abi3-manylinux_2_27_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:353246399417e94f2d71cfecc714271c5414d24ef8775fc9b51aae791eda980d", size = 82637, upload-time = "2026-12-02T13:39:31.134Z" },
 ]
 
 [[package]]
