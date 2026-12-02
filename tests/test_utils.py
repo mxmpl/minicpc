@@ -8,7 +8,7 @@ import torch
 from hypothesis import given
 from hypothesis import strategies as st
 
-from fastcpc.utils import (
+from minicpc.utils import (
     AverageMeters,
     is_url,
     read_sibling_json,

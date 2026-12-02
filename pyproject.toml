@@ -1,5 +1,5 @@
 [project]
-name = "fastcpc"
+name = "minicpc"
 version = "0.1.0"
 description = "Minimal implementation of CPC training"
 requires-python = ">=3.12"
@@ -63,7 +63,7 @@ select = [
 exclude = ["tests/CPC3"]
 
 [[tool.ty.overrides]]
-include = ["src/fastcpc/kernels.py"]
+include = ["src/minicpc/kernels.py"]
 rules = { invalid-argument-type = "ignore", missing-direct-dependency = "ignore" }
 
 [tool.ty.environment]

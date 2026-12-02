@@ -96,7 +96,7 @@ def _block_k(num_predicts: int) -> int:
     return max(16, triton.next_power_of_2(num_predicts))  # tl.dot needs dimensions >= 16
 
 
-@triton_op("fastcpc::negative_logits", mutates_args=())
+@triton_op("minicpc::negative_logits", mutates_args=())
 def negative_logits(predictions: Tensor, latent: Tensor, indices: Tensor, tf32: bool) -> Tensor:
     """(B, W, K, D) predictions, (rows, D) latents, (B, W, N) row indices -> (B, W, K, N) float32 logits.
     All contiguous, predictions and latent in float32. `tf32`: TF32 tensor cores instead of exact float32."""
@@ -122,7 +122,7 @@ def negative_logits(predictions: Tensor, latent: Tensor, indices: Tensor, tf32: 
     return out
 
 
-@triton_op("fastcpc::negative_logits_backward", mutates_args=())
+@triton_op("minicpc::negative_logits_backward", mutates_args=())
 def _negative_logits_backward(
     grad: Tensor, predictions: Tensor, latent: Tensor, indices: Tensor, tf32: bool
 ) -> tuple[Tensor, Tensor]:

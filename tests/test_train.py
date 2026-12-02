@@ -13,13 +13,13 @@ import pytest
 import torch
 from conftest import TINY, MakeCorpus
 
-import fastcpc.__main__
-import fastcpc.train
-from fastcpc.__main__ import main
-from fastcpc.config import Config, CPCConfig
-from fastcpc.features import extract_features
-from fastcpc.model import CONFIG_FILE, CPC
-from fastcpc.train import CHECKPOINT_FILE, train
+import minicpc.__main__
+import minicpc.train
+from minicpc.__main__ import main
+from minicpc.config import Config, CPCConfig
+from minicpc.features import extract_features
+from minicpc.model import CONFIG_FILE, CPC
+from minicpc.train import CHECKPOINT_FILE, train
 
 pytestmark = pytest.mark.slow
 
@@ -159,7 +159,7 @@ def test_resume_is_bitwise_identical(
     reference_val = read_jsonl(cfg.dir / "val.jsonl")
 
     resumed_cfg = dataclasses.replace(cfg, workdir=str(tmp_path / "resumed"))
-    write_jsonl = fastcpc.train.write_jsonl
+    write_jsonl = minicpc.train.write_jsonl
 
     def crash(file: Any, infos: dict[str, Any]) -> None:
         write_jsonl(file, infos)
@@ -167,7 +167,7 @@ def test_resume_is_bitwise_identical(
             raise Interrupted
 
     with monkeypatch.context() as patch:  # Not `monkeypatch.undo()`, which would also undo `cpu_only`
-        patch.setattr(fastcpc.train, "write_jsonl", crash)
+        patch.setattr(minicpc.train, "write_jsonl", crash)
         with pytest.raises(Interrupted):
             train(resumed_cfg)
     train(resumed_cfg)
@@ -246,7 +246,7 @@ def test_extract_features(tmp_path: Path, make_corpus: MakeCorpus) -> None:
     manifest = make_corpus({"spk": [16000, 8000]}, name="extract.csv")
     output = tmp_path / "features"
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(output))
-    from fastcpc.data import load_audio, read_manifest
+    from minicpc.data import load_audio, read_manifest
 
     assert sorted(p.name for p in output.iterdir()) == sorted(str(k) for k in range(TINY.num_lstm_layers + 1))
     for file in read_manifest(manifest):
@@ -274,13 +274,13 @@ def test_extract_features_nested_ids(tmp_path: Path, make_corpus: MakeCorpus) ->
 
 
 def run_main(monkeypatch: pytest.MonkeyPatch, *args: str) -> None:
-    monkeypatch.setattr(sys, "argv", ["fastcpc", *args])
+    monkeypatch.setattr(sys, "argv", ["minicpc", *args])
     main()
 
 
 def test_cli_train(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls = []
-    monkeypatch.setattr(fastcpc.__main__, "train", calls.append)
+    monkeypatch.setattr(minicpc.__main__, "train", calls.append)
     config = tmp_path / "cpc.toml"
     config.write_text('workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
     run_main(monkeypatch, "train", str(config))
@@ -289,13 +289,13 @@ def test_cli_train(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
 
 def test_cli_extract(monkeypatch: pytest.MonkeyPatch) -> None:
     calls = []
-    monkeypatch.setattr(fastcpc.__main__, "extract_features", lambda *args: calls.append(args))
+    monkeypatch.setattr(minicpc.__main__, "extract_features", lambda *args: calls.append(args))
     run_main(monkeypatch, "extract", "model.pt", "manifest.csv", "out")
     assert calls == [("model.pt", "manifest.csv", "out")]
 
 
 def test_cli_help(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
     run_main(monkeypatch)
-    assert "usage: fastcpc" in capsys.readouterr().out
+    assert "usage: minicpc" in capsys.readouterr().out
     with pytest.raises(SystemExit, match="0"):
         run_main(monkeypatch, "--version")

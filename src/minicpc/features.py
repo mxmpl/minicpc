@@ -16,7 +16,7 @@ def extract_features(model_path: str, manifest: str, output: str) -> None:
     The output of the encoder is saved as `{output}/0/{fileid}.pt`, and the output of LSTM layer `k` (1-indexed)
     as `{output}/{k}/{fileid}.pt`.
 
-    The model can be a fastcpc checkpoint or a CPC3 checkpoint, local or remote (URL).
+    The model can be a minicpc checkpoint or a CPC3 checkpoint, local or remote (URL).
     The manifest has the same format as for training (CSV or JSONL, the speaker column is not needed).
     """
     device = torch.device("cuda" if torch.cuda.is_available() else "cpu")

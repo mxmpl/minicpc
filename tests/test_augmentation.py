@@ -12,8 +12,8 @@ pytest.importorskip("sox_effects")
 
 from sox_effects import EffectChain
 
-from fastcpc.augmentation import SAMPLE_RATE, PitchReverbAugment, forced_length
-from fastcpc.data import SameSpeakerBatchSampler, build_dataloader, load_audio, read_manifest
+from minicpc.augmentation import SAMPLE_RATE, PitchReverbAugment, forced_length
+from minicpc.data import SameSpeakerBatchSampler, build_dataloader, load_audio, read_manifest
 
 needs_sox_cli = pytest.mark.skipif(shutil.which("sox") is None, reason="sox command line tool not found")
 

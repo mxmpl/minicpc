@@ -11,9 +11,9 @@ import torch
 from conftest import TINY, MakeCorpus
 from torch.nn.attention import SDPBackend, sdpa_kernel
 
-from fastcpc.config import Config, CPCConfig
-from fastcpc.model import CPC, Predictor
-from fastcpc.train import CHECKPOINT_FILE, autocast_dtype, train
+from minicpc.config import Config, CPCConfig
+from minicpc.model import CPC, Predictor
+from minicpc.train import CHECKPOINT_FILE, autocast_dtype, train
 
 CPU, CUDA = torch.device("cpu"), torch.device("cuda")
 needs_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="needs CUDA")

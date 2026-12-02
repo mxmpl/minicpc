@@ -1,4 +1,4 @@
-"""Conversion of CPC3 checkpoints (https://github.com/bootphon/CPC3) to fastcpc.
+"""Conversion of CPC3 checkpoints (https://github.com/bootphon/CPC3) to minicpc.
 
 Two layouts are supported:
 - CPC3 training checkpoints `checkpoint_{epoch}.pt`: {"gEncoder", "cpcCriterion", "optimizer", "best"},
@@ -130,7 +130,7 @@ def _convert_predictor(criterion: Mapping[str, Tensor]) -> dict[str, Tensor]:
 
 
 def cpc3_to_state_dict(checkpoint: Mapping[str, Any]) -> dict[str, Tensor]:
-    """Convert a loaded CPC3 checkpoint to a fastcpc `CPC` state dict.
+    """Convert a loaded CPC3 checkpoint to a minicpc `CPC` state dict.
 
     The prediction network is converted only if the checkpoint has one ("cpcCriterion").
     """

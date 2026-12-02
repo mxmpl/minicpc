@@ -4,7 +4,7 @@ from pathlib import Path
 
 from tqdm import tqdm
 
-from fastcpc.data import num_samples
+from minicpc.data import num_samples
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Small utility to build Librispeech manifest files")

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 
-from fastcpc.config import Config, CPCConfig, read_config
+from minicpc.config import Config, CPCConfig, read_config
 
 ROOT = Path(__file__).parents[1]
 

@@ -11,10 +11,10 @@ from hypothesis import given
 from hypothesis import strategies as st
 from reference import CPC3_DOWNSAMPLING, build_cpc3, cpc3_args, cpc3_predictions, perturb_
 
-from fastcpc.config import CPCConfig
-from fastcpc.convert import cpc3_to_state_dict
-from fastcpc.loss import InfoNCELoss
-from fastcpc.model import CPC, ChannelNorm, Predictor
+from minicpc.config import CPCConfig
+from minicpc.convert import cpc3_to_state_dict
+from minicpc.loss import InfoNCELoss
+from minicpc.model import CPC, ChannelNorm, Predictor
 
 ATOL = 1e-10
 
@@ -22,7 +22,7 @@ ATOL = 1e-10
 def converted(
     cfg: CPCConfig, seed: int = 0, **args_overrides: object
 ) -> tuple[CPC, CPCModel, CPCUnsupersivedCriterion]:
-    """CPC3 model and criterion with perturbed random weights, and the fastcpc model with converted weights."""
+    """CPC3 model and criterion with perturbed random weights, and the minicpc model with converted weights."""
     torch.manual_seed(seed)
     cpc3_model, cpc3_crit = build_cpc3(cpc3_args(cfg, **args_overrides))
     perturb_(cpc3_model, cpc3_crit, seed=seed)
@@ -75,7 +75,7 @@ def test_channel_norm(num_channels: int, batch_size: int, length: int, seed: int
     data=st.data(),
 )
 def test_predictor(num_heads: int, head_dim: int, num_predicts: int, block_size: int, data: st.DataObject) -> None:
-    """Including inputs shorter than the block size (CPC3 pads them, fastcpc slices the relative positions)."""
+    """Including inputs shorter than the block size (CPC3 pads them, minicpc slices the relative positions)."""
     seq_len = data.draw(st.integers(1, block_size), label="seq_len")
     hidden = num_heads * head_dim
     torch.manual_seed(0)

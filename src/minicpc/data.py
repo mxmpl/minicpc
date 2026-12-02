@@ -77,7 +77,7 @@ def read_manifest(manifest_path: str | Path) -> list[AudioFile]:
     if manifest["fileid"].n_unique() != len(manifest):
         raise ValueError(f"Duplicate file identifier in {path}")
     names = ["fileid", "path"] + (["speaker"] if "speaker" in manifest.columns else [])
-    return manifest.select(pl.col(names).cast(pl.Utf8), pl.col("num_samples").cast(pl.Int64)).to_dicts()  # ty: ignore[invalid-return-type]
+    return manifest.select(pl.col(names).cast(pl.Utf8), pl.col("num_samples").cast(pl.Int64)).to_dicts()  # ty: ignore[invalid-explicit-return]
 
 
 def window_offsets(num_samples: int, window_size: int, offset: int = 0) -> range:

@@ -249,10 +249,10 @@ class CPC(nn.Module):
         cpc3_args: str | PathLike | None = None,
         **overrides: Any,
     ) -> "CPC":
-        """Load a fastcpc checkpoint or a CPC3 checkpoint (converted), from a local path, a URL, or the name of a
-        registered pretrained model (see `fastcpc.PRETRAINED`, or run `python -m fastcpc list`).
+        """Load a minicpc checkpoint or a CPC3 checkpoint (converted), from a local path, a URL, or the name of a
+        registered pretrained model (see `minicpc.PRETRAINED`, or run `python -m minicpc list`).
 
-        fastcpc: weights (`epoch_{n}.pt`), a training checkpoint (`checkpoint.pt`) or a bare state dict.
+        minicpc: weights (`epoch_{n}.pt`), a training checkpoint (`checkpoint.pt`) or a bare state dict.
         The architecture is read from the `config.json` next to the checkpoint (a full training configuration
         with a "model" entry, or a bare `CPCConfig`), and defaults to `CPCConfig()` if there is none.
         CPC3: the architecture is read from `cpc3_args` if given, else from the checkpoint itself (older layout),

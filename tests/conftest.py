@@ -9,8 +9,8 @@ import torch
 from hypothesis import HealthCheck, settings
 from torchcodec.encoders import AudioEncoder
 
-from fastcpc.config import CPCConfig
-from fastcpc.data import SAMPLE_RATE
+from minicpc.config import CPCConfig
+from minicpc.data import SAMPLE_RATE
 
 CPC3_ROOT = Path(__file__).parent / "CPC3"
 if not (CPC3_ROOT / "cpc").is_dir():

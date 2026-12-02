@@ -1,4 +1,4 @@
-"""Build CPC3 reference models (from the `tests/CPC3` submodule) in the configuration supported by fastcpc."""
+"""Build CPC3 reference models (from the `tests/CPC3` submodule) in the configuration supported by minicpc."""
 
 import json
 from pathlib import Path
@@ -12,7 +12,7 @@ from cpc.feature_loader import save_checkpoint
 from cpc.model import CPCAR, CPCEncoder, CPCModel
 from torch import Tensor, nn
 
-from fastcpc.config import CPCConfig
+from minicpc.config import CPCConfig
 
 __all__ = ["CPC3_DOWNSAMPLING", "build_cpc3", "cpc3_args", "cpc3_predictions", "perturb_", "save_cpc3_checkpoint"]
 

@@ -16,10 +16,10 @@ from fastabx import zerospeech_abx
 from filelock import FileLock
 from tqdm import tqdm
 
-from fastcpc import CPC
-from fastcpc.data import load_audio
-from fastcpc.registry import PRETRAINED
-from fastcpc.utils import is_url, write_jsonl
+from minicpc import CPC
+from minicpc.data import load_audio
+from minicpc.registry import PRETRAINED
+from minicpc.utils import is_url, write_jsonl
 
 AUDIO_EXTENSIONS = frozenset({".wav", ".flac", ".mp3", ".ogg", ".opus"})
 

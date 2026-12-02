@@ -8,8 +8,8 @@ from .train import train
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Train CPC fast")
-    parser.add_argument("-V", "--version", action="version", version=version("fastcpc"), help="show the version")
+    parser = argparse.ArgumentParser(description="Minimal implementation of CPC training")
+    parser.add_argument("-V", "--version", action="version", version=version("minicpc"), help="show the version")
     subparsers = parser.add_subparsers(dest="command", help="command to run")
     train_parser = subparsers.add_parser("train", description="Train a CPC model")
     train_parser.add_argument("config", type=str, help="path to the TOML training configuration")

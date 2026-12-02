@@ -11,9 +11,9 @@ from hypothesis import given
 from hypothesis import strategies as st
 from reference import build_cpc3, cpc3_args, cpc3_predictions, perturb_, save_cpc3_checkpoint
 
-from fastcpc.config import CPCConfig
-from fastcpc.convert import UnsupportedCPC3CheckpointError, cpc3_config, cpc3_to_state_dict, is_cpc3_checkpoint
-from fastcpc.model import CPC
+from minicpc.config import CPCConfig
+from minicpc.convert import UnsupportedCPC3CheckpointError, cpc3_config, cpc3_to_state_dict, is_cpc3_checkpoint
+from minicpc.model import CPC
 
 CFG = CPCConfig(hidden_size=32, window_size=3200, num_predicts=4, num_lstm_layers=2)
 

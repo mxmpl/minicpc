@@ -10,7 +10,7 @@ from conftest import MakeCorpus, WriteAudio
 from hypothesis import given
 from hypothesis import strategies as st
 
-from fastcpc.data import (
+from minicpc.data import (
     AudioFile,
     AudioWindowDataset,
     InvalidAudioError,

@@ -12,9 +12,9 @@ import torch
 from hypothesis import given
 from hypothesis import strategies as st
 
-from fastcpc.config import Config, CPCConfig
-from fastcpc.model import CONFIG_FILE, CPC, MultiHeadAttention, Predictor, relative_shift
-from fastcpc.registry import PRETRAINED, Pretrained, resolve_pretrained
+from minicpc.config import Config, CPCConfig
+from minicpc.model import CONFIG_FILE, CPC, MultiHeadAttention, Predictor, relative_shift
+from minicpc.registry import PRETRAINED, Pretrained, resolve_pretrained
 
 
 @given(batch=st.integers(1, 3), length=st.integers(1, 12), seed=st.integers(0, 2**32 - 1))
@@ -156,7 +156,7 @@ def test_no_persistent_buffers(tiny_config: CPCConfig) -> None:
     assert model.state_dict().keys() == dict(model.named_parameters()).keys()
 
 
-# from_pretrained (fastcpc checkpoints)
+# from_pretrained (minicpc checkpoints)
 
 
 def assert_same_weights(loaded: CPC, model: CPC) -> None:

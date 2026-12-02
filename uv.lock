@@ -107,7 +107,7 @@ wheels = [
 ]
 
 [[package]]
-name = "fastcpc"
+name = "minicpc"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
