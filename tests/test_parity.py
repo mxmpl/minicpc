@@ -35,12 +35,12 @@ def converted(
 
 @st.composite
 def architectures(draw: st.DrawFn) -> CPCConfig:
-    num_predicts = draw(st.integers(1, 6))
-    num_frames = draw(st.integers(num_predicts + 1, num_predicts + 12))
+    num_predictions = draw(st.integers(1, 6))
+    num_frames = draw(st.integers(num_predictions + 1, num_predictions + 12))
     return CPCConfig(
         hidden_size=8 * draw(st.integers(1, 4)),
         window_size=num_frames * CPC3_DOWNSAMPLING,
-        num_predicts=num_predicts,
+        num_predictions=num_predictions,
         num_lstm_layers=draw(st.integers(1, 2)),
     )
 
@@ -70,21 +70,21 @@ def test_channel_norm(num_channels: int, batch_size: int, length: int, seed: int
 @given(
     num_heads=st.sampled_from([1, 2, 4, 8]),
     head_dim=st.integers(1, 4),
-    num_predicts=st.integers(1, 5),
+    num_predictions=st.integers(1, 5),
     block_size=st.integers(1, 24),
     data=st.data(),
 )
-def test_predictor(num_heads: int, head_dim: int, num_predicts: int, block_size: int, data: st.DataObject) -> None:
+def test_predictor(num_heads: int, head_dim: int, num_predictions: int, block_size: int, data: st.DataObject) -> None:
     """Including inputs shorter than the block size (CPC3 pads them, minicpc slices the relative positions)."""
     seq_len = data.draw(st.integers(1, block_size), label="seq_len")
     hidden = num_heads * head_dim
     torch.manual_seed(0)
     ref = MultiClassifierTransformerHead(
-        num_predicts, sizeSeq=block_size, dmodel=hidden, dout=hidden, dff=32, nheads=num_heads
+        num_predictions, sizeSeq=block_size, dmodel=hidden, dout=hidden, dff=32, nheads=num_heads
     )
     perturb_(ref)
     ref = ref.double().eval()
-    ours = Predictor(hidden, num_predicts, block_size, 0.1, 32, num_heads).double().eval()
+    ours = Predictor(hidden, num_predictions, block_size, 0.1, 32, num_heads).double().eval()
     criterion_state = {f"wPrediction.predictor.0.{key}": value for key, value in ref.state_dict().items()}
     predictor_state = {
         key.removeprefix("predictor."): value
@@ -121,9 +121,9 @@ def test_loss_and_gradients(cfg: CPCConfig, batch_size: int, negatives: int, see
     x = torch.randn(batch_size, 1, cfg.window_size, dtype=torch.float64, generator=torch.Generator().manual_seed(seed))
 
     predictions, latent = model(x, x)
-    losses, accuracies = InfoNCELoss(group_size=batch_size, num_predicts=cfg.num_predicts, negative_samples=negatives)(
-        predictions, latent, torch.Generator().manual_seed(seed)
-    )
+    losses, accuracies = InfoNCELoss(
+        group_size=batch_size, num_predictions=cfg.num_predictions, num_negatives=negatives
+    )(predictions, latent, torch.Generator().manual_seed(seed))
     losses.sum().backward()
 
     torch.manual_seed(seed)

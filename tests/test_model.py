@@ -51,15 +51,15 @@ def test_attention_rejects_long_inputs() -> None:
         attention(torch.randn(1, 5, 8))
 
 
-@given(num_predicts=st.integers(1, 4), seq_len=st.integers(1, 10))
-def test_predictor_shape(num_predicts: int, seq_len: int) -> None:
-    predictor = Predictor(16, num_predicts, 10, 0.1, 32, 4)
-    assert predictor(torch.randn(3, seq_len, 16)).shape == (3, seq_len, num_predicts, 16)
+@given(num_predictions=st.integers(1, 4), seq_len=st.integers(1, 10))
+def test_predictor_shape(num_predictions: int, seq_len: int) -> None:
+    predictor = Predictor(16, num_predictions, 10, 0.1, 32, 4)
+    assert predictor(torch.randn(3, seq_len, 16)).shape == (3, seq_len, num_predictions, 16)
 
 
 @pytest.mark.parametrize(
     "cfg",
-    [CPCConfig(), CPCConfig(hidden_size=32, window_size=3200, num_predicts=4, num_lstm_layers=1)],
+    [CPCConfig(), CPCConfig(hidden_size=32, window_size=3200, num_predictions=4, num_lstm_layers=1)],
     ids=["default", "small"],
 )
 def test_shapes(cfg: CPCConfig) -> None:
@@ -69,7 +69,7 @@ def test_shapes(cfg: CPCConfig) -> None:
     x = torch.randn(2, 1, cfg.window_size)
     with torch.no_grad():
         predictions, latent = model(x, x)
-        assert predictions.shape == (2, num_frames - cfg.num_predicts, cfg.num_predicts, cfg.hidden_size)
+        assert predictions.shape == (2, num_frames - cfg.num_predictions, cfg.num_predictions, cfg.hidden_size)
         assert latent.shape == (2, num_frames, cfg.hidden_size)
         layers = model.extract_features(x)
         assert len(layers) == 1 + cfg.num_lstm_layers
@@ -134,7 +134,7 @@ def test_dropout_only_in_training(training: bool, tiny_config: CPCConfig) -> Non
 def test_prediction_dropout(tiny_config: CPCConfig) -> None:
     """Dropout on the predictions, in training only: each value is either zeroed or scaled by 1 / (1 - p)."""
     p = 0.5
-    model = CPC(dataclasses.replace(tiny_config, dropout=0.0, prediction_dropout=p))
+    model = CPC(dataclasses.replace(tiny_config, predictor_dropout=0.0, predictor_output_dropout=p))
     x = torch.randn(4, 1, tiny_config.window_size)
     with torch.no_grad():
         reference = model.eval()(x, x)[0]
@@ -146,7 +146,7 @@ def test_prediction_dropout(tiny_config: CPCConfig) -> None:
 
 
 def test_prediction_dropout_does_not_change_weights(tiny_config: CPCConfig) -> None:
-    with_dropout = CPC(dataclasses.replace(tiny_config, prediction_dropout=0.5))
+    with_dropout = CPC(dataclasses.replace(tiny_config, predictor_output_dropout=0.5))
     assert with_dropout.state_dict().keys() == CPC(tiny_config).state_dict().keys()
 
 
@@ -170,7 +170,7 @@ def assert_same_weights(loaded: CPC, model: CPC) -> None:
 def saved(tmp_path: Path, tiny_config: CPCConfig) -> tuple[CPC, Path]:
     model = CPC(tiny_config)
     torch.save(model.state_dict(), tmp_path / "epoch_1.pt")
-    cfg = Config(workdir=str(tmp_path), train_manifest="train.csv", val_manifest="val.csv", model=tiny_config)
+    cfg = Config(run_dir=str(tmp_path), train_manifest="train.csv", val_manifest="val.csv", model=tiny_config)
     (tmp_path / CONFIG_FILE).write_text(json.dumps(dataclasses.asdict(cfg)), encoding="utf-8")
     return model, tmp_path
 
@@ -194,8 +194,8 @@ def test_from_pretrained_training_checkpoint(saved: tuple[CPC, Path]) -> None:
 
 def test_from_pretrained_overrides(saved: tuple[CPC, Path]) -> None:
     model, path = saved
-    loaded = CPC.from_pretrained(path / "epoch_1.pt", dropout=0.0)
-    assert loaded.cfg == dataclasses.replace(model.cfg, dropout=0.0)
+    loaded = CPC.from_pretrained(path / "epoch_1.pt", predictor_dropout=0.0)
+    assert loaded.cfg == dataclasses.replace(model.cfg, predictor_dropout=0.0)
     with pytest.raises(RuntimeError, match="size mismatch"):
         CPC.from_pretrained(path / "epoch_1.pt", hidden_size=16)
 

@@ -15,7 +15,7 @@ from minicpc.config import CPCConfig
 from minicpc.convert import UnsupportedCPC3CheckpointError, cpc3_config, cpc3_to_state_dict, is_cpc3_checkpoint
 from minicpc.model import CPC
 
-CFG = CPCConfig(hidden_size=32, window_size=3200, num_predicts=4, num_lstm_layers=2)
+CFG = CPCConfig(hidden_size=32, window_size=3200, num_predictions=4, num_lstm_layers=2)
 
 
 def cpc3_checkpoint(args: dict[str, Any]) -> dict[str, Any]:
@@ -28,9 +28,9 @@ def test_cpc3_config_defaults() -> None:
     assert cpc3_config({"multihead_rnn": True}) == {
         "hidden_size": 256,
         "window_size": 20480,
-        "num_predicts": 12,
+        "num_predictions": 12,
         "num_lstm_layers": 1,
-        "prediction_dropout": 0.0,
+        "predictor_output_dropout": 0.0,
     }
 
 
@@ -53,9 +53,9 @@ def test_cpc3_config_mapping(hidden: int, window: int, predicts: int, layers: in
     assert cpc3_config(args) == {
         "hidden_size": hidden,
         "window_size": window,
-        "num_predicts": predicts,
+        "num_predictions": predicts,
         "num_lstm_layers": layers,
-        "prediction_dropout": 0.0,
+        "predictor_output_dropout": 0.0,
     }
 
 
@@ -66,7 +66,7 @@ def test_cpc3_config_recipe() -> None:
 @pytest.mark.parametrize(("dropout", "expected"), [(False, 0.0), (True, 0.5)])
 def test_cpc3_config_prediction_dropout(dropout: bool, expected: float) -> None:
     """CPC3 `--dropout` is nn.Dropout(p=0.5) on the predictions."""
-    assert cpc3_config(cpc3_args(CFG, dropout=dropout))["prediction_dropout"] == expected
+    assert cpc3_config(cpc3_args(CFG, dropout=dropout))["predictor_output_dropout"] == expected
 
 
 @pytest.mark.parametrize(
@@ -111,7 +111,7 @@ def test_is_cpc3_checkpoint() -> None:
 
 @pytest.mark.parametrize("num_lstm_layers", [1, 2, 3])
 def test_converted_keys_and_shapes(num_lstm_layers: int) -> None:
-    cfg = CPCConfig(hidden_size=32, window_size=3200, num_predicts=4, num_lstm_layers=num_lstm_layers)
+    cfg = CPCConfig(hidden_size=32, window_size=3200, num_predictions=4, num_lstm_layers=num_lstm_layers)
     state_dict = cpc3_to_state_dict(cpc3_checkpoint(cpc3_args(cfg)))
     expected = CPC(cfg).state_dict()
     assert state_dict.keys() == expected.keys()
@@ -235,7 +235,7 @@ def test_from_pretrained_cpc3_explicit_args(cpc3_run: tuple[Path, Any, Any, dict
 
 def test_from_pretrained_cpc3_overrides(cpc3_run: tuple[Path, Any, Any, dict[str, Any]]) -> None:
     path, *_ = cpc3_run
-    assert not CPC.from_pretrained(path, dropout=0.0).cfg.dropout
+    assert not CPC.from_pretrained(path, predictor_dropout=0.0).cfg.predictor_dropout
 
 
 def test_from_pretrained_cpc3_without_last_linear(tmp_path: Path) -> None:
@@ -247,7 +247,7 @@ def test_from_pretrained_cpc3_without_last_linear(tmp_path: Path) -> None:
     criterion = without_last_linear(criterion)
     path = save_cpc3_checkpoint(tmp_path, cpc3_model, criterion, args, epoch=3)
     model = CPC.from_pretrained(path)
-    assert model.cfg == dataclasses.replace(CFG, prediction_dropout=0.5)
+    assert model.cfg == dataclasses.replace(CFG, predictor_output_dropout=0.5)
     assert_matches_cpc3(model, cpc3_model.eval(), criterion.eval())
 
 

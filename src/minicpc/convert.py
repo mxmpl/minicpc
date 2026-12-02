@@ -82,9 +82,9 @@ def cpc3_config(args: Mapping[str, Any], *, with_predictor: bool = True) -> dict
     return {
         "hidden_size": args["hiddenEncoder"],
         "window_size": args["sizeWindow"],
-        "num_predicts": args["nPredicts"],
+        "num_predictions": args["nPredicts"],
         "num_lstm_layers": args["nLevelsGRU"],
-        "prediction_dropout": 0.5 if bool(args["dropout"]) else 0.0,
+        "predictor_output_dropout": 0.5 if bool(args["dropout"]) else 0.0,
     }
 
 

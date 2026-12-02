@@ -1,4 +1,4 @@
-workdir = "/path/to/workdir/cpc-big"
+run_dir = "/path/to/runs/cpc-big"
 train_manifest = "/path/to/manifests/libri-light-6k.csv"
 val_manifest = "/path/to/manifests/dev-clean.csv"
 batch_size = 512
@@ -9,4 +9,4 @@ augment_past = false  # false by default, set to true to enable data augmentatio
 [model]
 hidden_size = 512
 num_lstm_layers = 4
-prediction_dropout = 0.5  # CPC3 `--dropout`, used by the ZeroSpeech baselines
+predictor_output_dropout = 0.5  # CPC3 `--dropout`, used by the ZeroSpeech baselines

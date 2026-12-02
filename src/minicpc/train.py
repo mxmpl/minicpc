@@ -1,5 +1,6 @@
 import dataclasses
 from contextlib import ExitStack
+from pathlib import Path
 
 import orjson
 import torch
@@ -72,31 +73,32 @@ def train(cfg: Config) -> None:
             world_size=env.world_size,
         )
         stack.callback(dist.destroy_process_group)
-        torch.manual_seed(cfg.random_seed + env.rank)
+        torch.manual_seed(cfg.seed + env.rank)
         dtype = autocast_dtype(cfg.precision, device)
+        run_dir = Path(cfg.run_dir).resolve()
         if env.is_main:
-            cfg.dir.mkdir(parents=True, exist_ok=True)
-            (cfg.dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
+            run_dir.mkdir(parents=True, exist_ok=True)
+            (run_dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
 
         # Model, criterion, optimizer, scheduler, dataloaders
         model = CPC(cfg.model).to(device)
         criterion = InfoNCELoss(
             group_size=cfg.group_size,
-            num_predicts=cfg.model.num_predicts,
-            negative_samples=cfg.negative_samples,
+            num_predictions=cfg.model.num_predictions,
+            num_negatives=cfg.num_negatives,
         )
         if cfg.compile and device.type == "cuda":
             model.encoder.compile()
             model.predictor.compile()
             criterion.compile()
-        generator = torch.Generator(device).manual_seed(cfg.random_seed + env.rank)  # Training negatives
+        generator = torch.Generator(device).manual_seed(cfg.seed + env.rank)  # Training negatives
         optimizer = Adam(model.parameters(), lr=cfg.learning_rate, fused=True if device.type == "cuda" else None)
-        scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_ramp_epochs))
+        scheduler = LambdaLR(optimizer, lambda epoch: min(1.0, (epoch + 1) / cfg.lr_warmup_epochs))
         scaler = torch.GradScaler(device.type, enabled=dtype == torch.float16)
         loader = build_dataloader(
             cfg.train_manifest,
             "train",
-            seed=cfg.random_seed,
+            seed=cfg.seed,
             max_offset=cfg.model.window_size // 2 if cfg.random_offset else 0,
             augment_past=cfg.augment_past,
             window_size=cfg.model.window_size,
@@ -121,7 +123,7 @@ def train(cfg: Config) -> None:
 
         # Resume from checkpoint if it exists
         epoch, step, batch_index = 0, 0, 0
-        if (ckpt_path := cfg.dir / CHECKPOINT_FILE).is_file():
+        if (ckpt_path := run_dir / CHECKPOINT_FILE).is_file():
             ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=True)
             model.load_state_dict(ckpt["model"])
             optimizer.load_state_dict(ckpt["optimizer"])
@@ -164,25 +166,25 @@ def train(cfg: Config) -> None:
                     "step": step,
                     "batch_index": batch_index if mid_epoch else 0,
                 },
-                cfg.dir / CHECKPOINT_FILE,
+                run_dir / CHECKPOINT_FILE,
             )
 
         if env.is_main:
             tqdm.write(
                 f"Device: {device} x {env.world_size}, "
                 f"precision: {'fp32' if dtype is None else str(dtype).removeprefix('torch.')}, "
-                f"compiled: {cfg.compile and device.type == 'cuda'}. Run dir: {cfg.dir}"
+                f"compiled: {cfg.compile and device.type == 'cuda'}. Run directory: {run_dir}"
             )
-            train_log = stack.enter_context((cfg.dir / "train.jsonl").open("ab"))
-            val_log = stack.enter_context((cfg.dir / "val.jsonl").open("ab"))
+            train_log = stack.enter_context((run_dir / "train.jsonl").open("ab"))
+            val_log = stack.enter_context((run_dir / "val.jsonl").open("ab"))
         meters = AverageMeters(
             ["loss", "acc", "grad_norm"]
-            + [f"loss_{k}" for k in range(cfg.model.num_predicts)]
-            + [f"acc_{k}" for k in range(cfg.model.num_predicts)],
+            + [f"loss_{k}" for k in range(cfg.model.num_predictions)]
+            + [f"acc_{k}" for k in range(cfg.model.num_predictions)],
             device=device,
         )
-        if env.is_main and step < cfg.profile_step:
-            profiler = stack.enter_context(build_profiler(cfg.dir, device, cfg.profile_step - step))
+        if env.is_main and step < cfg.profile_at_step:
+            profiler = stack.enter_context(build_profiler(run_dir, device, cfg.profile_at_step - step))
         else:
             profiler = None
 
@@ -214,11 +216,11 @@ def train(cfg: Config) -> None:
                     meters.update(
                         loss=losses.mean(),
                         acc=accuracies.mean(),
-                        **{f"loss_{k}": losses[k] for k in range(cfg.model.num_predicts)},
-                        **{f"acc_{k}": accuracies[k] for k in range(cfg.model.num_predicts)},
+                        **{f"loss_{k}": losses[k] for k in range(cfg.model.num_predictions)},
+                        **{f"acc_{k}": accuracies[k] for k in range(cfg.model.num_predictions)},
                     )
                     pbar.update()
-                    if step % cfg.log_interval == 0:
+                    if step % cfg.log_interval_steps == 0:
                         infos = {"step": step, "epoch": epoch, "lr": scheduler.get_last_lr()[0]} | meters.pop()
                         if env.is_main:
                             infos["params_norm"] = get_total_norm(model.parameters()).item()
@@ -226,16 +228,16 @@ def train(cfg: Config) -> None:
                                 infos["grad_scale"] = scaler.get_scale()
                             write_jsonl(train_log, infos)
                             pbar.set_postfix(loss=infos["loss"], acc=infos["acc"])
-                    if step % cfg.save_interval == 0:
+                    if step % cfg.save_interval_steps == 0:
                         save_checkpoint(mid_epoch=True)
             epoch, batch_index = epoch + 1, 0
             scheduler.step()
-            if epoch % cfg.val_interval == 0 or epoch == cfg.num_epochs:
-                val_metrics = evaluation(model, criterion, val_loader, device, cfg.random_seed + env.rank, dtype)
+            if epoch % cfg.val_interval_epochs == 0 or epoch == cfg.num_epochs:
+                val_metrics = evaluation(model, criterion, val_loader, device, cfg.seed + env.rank, dtype)
                 if env.is_main:
                     val_infos = {"step": step, "epoch": epoch} | val_metrics
                     write_jsonl(val_log, val_infos)
                     tqdm.write(f"Epoch {epoch}: val loss {val_infos['loss']:.4f}, val acc {val_infos['acc']:.4f}")
             if env.is_main:
-                save_atomic(model.state_dict(), cfg.dir / f"epoch_{epoch}.pt")
+                save_atomic(model.state_dict(), run_dir / f"epoch_{epoch}.pt")
             save_checkpoint(mid_epoch=False)

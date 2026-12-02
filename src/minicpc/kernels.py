@@ -92,17 +92,17 @@ def _backward_kernel(
     tl.store(grad_pred_ptr + pred_offsets, grad_pred, mask=mask_k[:, None] & mask_d[None, :])
 
 
-def _block_k(num_predicts: int) -> int:
-    return max(16, triton.next_power_of_2(num_predicts))  # tl.dot needs dimensions >= 16
+def _block_k(num_predictions: int) -> int:
+    return max(16, triton.next_power_of_2(num_predictions))  # tl.dot needs dimensions >= 16
 
 
 @triton_op("minicpc::negative_logits", mutates_args=())
 def negative_logits(predictions: Tensor, latent: Tensor, indices: Tensor, tf32: bool) -> Tensor:
     """(B, W, K, D) predictions, (rows, D) latents, (B, W, N) row indices -> (B, W, K, N) float32 logits.
     All contiguous, predictions and latent in float32. `tf32`: TF32 tensor cores instead of exact float32."""
-    *batch, num_predicts, dim = predictions.shape
+    *batch, num_predictions, dim = predictions.shape
     num_negatives = indices.size(-1)
-    out = predictions.new_empty((*batch, num_predicts, num_negatives))
+    out = predictions.new_empty((*batch, num_predictions, num_negatives))
     block_n, block_d = 128, 32
     grid = (indices.numel() // num_negatives, triton.cdiv(num_negatives, block_n))
     wrap_triton(_forward_kernel)[grid](
@@ -110,10 +110,10 @@ def negative_logits(predictions: Tensor, latent: Tensor, indices: Tensor, tf32: 
         latent,
         indices,
         out,
-        num_predicts,
+        num_predictions,
         num_negatives,
         dim,
-        BLOCK_K=_block_k(num_predicts),
+        BLOCK_K=_block_k(num_predictions),
         BLOCK_N=block_n,
         BLOCK_D=block_d,
         PRECISION="tf32" if tf32 else "ieee",
@@ -126,7 +126,7 @@ def negative_logits(predictions: Tensor, latent: Tensor, indices: Tensor, tf32: 
 def _negative_logits_backward(
     grad: Tensor, predictions: Tensor, latent: Tensor, indices: Tensor, tf32: bool
 ) -> tuple[Tensor, Tensor]:
-    *_, num_predicts, dim = predictions.shape
+    *_, num_predictions, dim = predictions.shape
     num_negatives = indices.size(-1)
     grad_predictions, grad_latent = torch.empty_like(predictions), torch.zeros_like(latent)
     block_n, block_d = 32, 64
@@ -138,10 +138,10 @@ def _negative_logits_backward(
         indices,
         grad_predictions,
         grad_latent,
-        num_predicts,
+        num_predictions,
         num_negatives,
         dim,
-        BLOCK_K=_block_k(num_predicts),
+        BLOCK_K=_block_k(num_predictions),
         BLOCK_N=block_n,
         BLOCK_D=block_d,
         PRECISION="tf32" if tf32 else "ieee",

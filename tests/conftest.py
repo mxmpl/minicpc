@@ -25,7 +25,7 @@ settings.register_profile("ci", parent=settings.get_profile("default"), max_exam
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "default"))
 
 # Small architecture: 3200 samples = 20 frames, predictor input of 20 - 4 = 16 frames
-TINY = CPCConfig(hidden_size=32, window_size=3200, num_predicts=4, num_lstm_layers=2, fully_connected_dim=64)
+TINY = CPCConfig(hidden_size=32, window_size=3200, num_predictions=4, num_lstm_layers=2, predictor_ffn_dim=64)
 
 type WriteAudio = Callable[..., tuple[Path, torch.Tensor]]
 

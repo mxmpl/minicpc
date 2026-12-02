@@ -47,18 +47,18 @@ def test_explicit_precision_on_cuda() -> None:
 @pytest.fixture
 def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
     return Config(
-        workdir=str(tmp_path / "run"),
+        run_dir=str(tmp_path / "run"),
         train_manifest=str(make_corpus({"a": [6 * 3200, 5 * 3200], "b": [7 * 3200]}, name="train.csv")),
         val_manifest=str(make_corpus({"v": [8 * 3200]}, name="val.csv")),
         model=TINY,
-        negative_samples=8,
+        num_negatives=8,
         batch_size=2,
         group_size=2,
         num_epochs=2,
         augment_past=False,
         num_workers=0,
-        log_interval=1,
-        save_interval=3,
+        log_interval_steps=1,
+        save_interval_steps=3,
     )
 
 
@@ -73,16 +73,16 @@ def test_cuda_training(cfg: Config, precision: str, torch_compile: bool) -> None
     settings = torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark
     train(cfg)
     assert (torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark) == settings  # Restored on exit
-    logs = [orjson.loads(line) for line in (cfg.dir / "train.jsonl").read_bytes().splitlines()]
+    logs = [orjson.loads(line) for line in (Path(cfg.run_dir) / "train.jsonl").read_bytes().splitlines()]
     assert logs
     assert all(math.isfinite(log["loss"]) for log in logs)
     assert all(("grad_scale" in log) == (precision == "fp16") for log in logs)
-    checkpoint = torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    checkpoint = torch.load(Path(cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)
     assert bool(checkpoint["scaler"]) == (precision == "fp16")
     assert all(not key.startswith("_orig_mod") for key in checkpoint["model"])  # Compiled in place
 
     train(dataclasses.replace(cfg, num_epochs=3))  # Resume, with the scaler state for fp16
-    assert torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)["epoch"] == 3
+    assert torch.load(Path(cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)["epoch"] == 3
 
 
 @pytest.fixture
@@ -125,7 +125,7 @@ def test_cuda_matches_cpu(hidden_size: int) -> None:
     fp32. Training mode, since cuDNN has no RNN backward in eval mode, without dropout to compare the same function.
     Errors relative to the norm of each tensor: fp32 summation order gives up to ~2.5e-5 (the relpos gradient), a
     wrong kernel gives ~1. Element-wise tolerances would flag single gradient entries that are close to zero."""
-    cfg = dataclasses.replace(TINY, hidden_size=hidden_size, dropout=0.0)
+    cfg = dataclasses.replace(TINY, hidden_size=hidden_size, predictor_dropout=0.0)
     torch.manual_seed(0)
     model = CPC(cfg)
     x = torch.randn(3, 1, cfg.window_size)
@@ -150,10 +150,17 @@ def test_memory_efficient_attention(hidden_size: int, dtype: torch.dtype) -> Non
     Otherwise SDPA silently falls back to the math kernel, which materializes the attention."""
     if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(including_emulation=False):
         pytest.skip("no native bf16")
-    cfg = dataclasses.replace(CPCConfig(), hidden_size=hidden_size, dropout=0.0)
-    seq_len = cfg.window_size // CPC(cfg).downsampling_factor - cfg.num_predicts
+    cfg = dataclasses.replace(CPCConfig(), hidden_size=hidden_size, predictor_dropout=0.0)
+    seq_len = cfg.window_size // CPC(cfg).downsampling_factor - cfg.num_predictions
     torch.manual_seed(0)
-    model = Predictor(hidden_size, cfg.num_predicts, seq_len, cfg.dropout, cfg.fully_connected_dim, cfg.num_heads)
+    model = Predictor(
+        hidden_size,
+        cfg.num_predictions,
+        seq_len,
+        cfg.predictor_dropout,
+        cfg.predictor_ffn_dim,
+        cfg.predictor_num_heads,
+    )
     model = model.to(CUDA)
     x = torch.randn(4, seq_len, hidden_size, device=CUDA, requires_grad=True)
 
@@ -177,7 +184,7 @@ def test_graphed_lstm_matches_eager(monkeypatch: pytest.MonkeyPatch, dtype: torc
     batches of the captured shape: evaluation and other batch sizes run the eager LSTM."""
     if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(including_emulation=False):
         pytest.skip("no native bf16")
-    cfg = dataclasses.replace(TINY, dropout=0.0)
+    cfg = dataclasses.replace(TINY, predictor_dropout=0.0)
     torch.manual_seed(0)
     model = CPC(cfg).to(CUDA)
     x = torch.randn(4, 1, cfg.window_size, device=CUDA)

@@ -13,12 +13,12 @@ class CPCConfig:
 
     hidden_size: int = 256
     window_size: int = 20480
-    num_predicts: int = 12
+    num_predictions: int = 12
     num_lstm_layers: int = 2
-    fully_connected_dim: int = 2048
-    num_heads: int = 8
-    dropout: float = 0.1
-    prediction_dropout: float = 0.0  # On the predictions (CPC3 `--dropout`: 0.5)
+    predictor_ffn_dim: int = 2048
+    predictor_num_heads: int = 8
+    predictor_dropout: float = 0.1  # In the attention and feed-forward layers of the predictor
+    predictor_output_dropout: float = 0.0  # On the predictions (CPC3 `--dropout`: 0.5)
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "CPCConfig":
@@ -28,19 +28,19 @@ class CPCConfig:
 
 @dataclasses.dataclass(frozen=True)
 class Config:
-    workdir: str
+    run_dir: str
     train_manifest: str
     val_manifest: str
-    random_seed: int = 1234
+    seed: int = 1234
     model: CPCConfig = dataclasses.field(default_factory=CPCConfig)
 
     # Loss
-    negative_samples: int = 128
+    num_negatives: int = 128
     group_size: int = 8  # Windows of one speaker that draw their negatives among themselves
 
     # Optimization
     learning_rate: float = 2e-4
-    lr_ramp_epochs: int = 10  # LR is multiplied by min(1, (epoch + 1) / lr_ramp_epochs), as in CPC3
+    lr_warmup_epochs: int = 10  # LR is multiplied by min(1, (epoch + 1) / lr_warmup_epochs), as in CPC3
     batch_size: int = 64  # Global: split evenly over the GPUs with DDP
     num_epochs: int = 200
 
@@ -54,22 +54,18 @@ class Config:
     num_workers: int = 8
 
     # Logging and checkpointing
-    log_interval: int = 1000
-    save_interval: int = 5000
-    val_interval: int = 5  # In epochs
-    profile_step: int = 1000
+    log_interval_steps: int = 1000
+    save_interval_steps: int = 5000
+    val_interval_epochs: int = 5
+    profile_at_step: int = 1000  # Chrome trace of a few steps from this one
 
     def __post_init__(self) -> None:
         if self.precision not in {"auto", "bf16", "fp16", "fp32"}:
             raise ValueError(f"precision must be auto, bf16, fp16 or fp32, got {self.precision!r}")
         if self.group_size < 1 or self.batch_size % self.group_size:
             raise ValueError(f"group_size must divide batch_size ({self.batch_size}), got {self.group_size}")
-        if self.val_interval < 1:
-            raise ValueError(f"val_interval must be >= 1, got {self.val_interval}")
-
-    @property
-    def dir(self) -> Path:
-        return Path(self.workdir).resolve()
+        if self.val_interval_epochs < 1:
+            raise ValueError(f"val_interval_epochs must be >= 1, got {self.val_interval_epochs}")
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":

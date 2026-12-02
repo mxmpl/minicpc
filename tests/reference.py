@@ -38,7 +38,7 @@ def cpc3_args(cfg: CPCConfig, **overrides: Any) -> dict[str, Any]:
     args = vars(get_default_cpc_config()) | {
         "hiddenEncoder": cfg.hidden_size,
         "hiddenGar": cfg.hidden_size,
-        "nPredicts": cfg.num_predicts,
+        "nPredicts": cfg.num_predictions,
         "sizeWindow": cfg.window_size,
         "nLevelsGRU": cfg.num_lstm_layers,
         "multihead_rnn": True,

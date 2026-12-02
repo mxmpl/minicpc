@@ -37,20 +37,20 @@ SPEAKERS = {"a": [6 * 3200, 5 * 3200 + 100], "b": [7 * 3200 + 1234], "c": [4 * 3
 @pytest.fixture
 def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
     return Config(
-        workdir=str(tmp_path / "run"),
+        run_dir=str(tmp_path / "run"),
         train_manifest=str(make_corpus(SPEAKERS, name="train.csv")),
         val_manifest=str(make_corpus({"v": [8 * 3200]}, name="val.csv")),
         model=TINY,
-        negative_samples=8,
+        num_negatives=8,
         batch_size=2,
         group_size=2,
         num_epochs=3,
-        lr_ramp_epochs=2,
+        lr_warmup_epochs=2,
         augment_past=False,
         num_workers=0,
-        log_interval=1,
-        save_interval=3,
-        val_interval=1,
+        log_interval_steps=1,
+        save_interval_steps=3,
+        val_interval_epochs=1,
     )
 
 
@@ -66,7 +66,7 @@ def assert_same_state_dicts(a: dict[str, torch.Tensor], b: dict[str, torch.Tenso
 
 def test_train(cfg: Config) -> None:
     train(cfg)
-    run = cfg.dir
+    run = Path(cfg.run_dir)
     assert Config.from_dict(json.loads((run / CONFIG_FILE).read_text(encoding="utf-8"))) == cfg
     assert {path.name for path in run.iterdir()} == {
         CONFIG_FILE,
@@ -79,9 +79,9 @@ def test_train(cfg: Config) -> None:
     logs = read_jsonl(run / "train.jsonl")
     assert [log["step"] for log in logs] == list(range(1, len(logs) + 1))
     expected_keys = {"step", "epoch", "lr", "loss", "acc", "grad_norm", "params_norm"}
-    expected_keys |= {f"{name}_{k}" for name in ("loss", "acc") for k in range(cfg.model.num_predicts)}
+    expected_keys |= {f"{name}_{k}" for name in ("loss", "acc") for k in range(cfg.model.num_predictions)}
     assert all(log.keys() == expected_keys for log in logs)
-    assert all(log["lr"] == cfg.learning_rate * min(1, (log["epoch"] + 1) / cfg.lr_ramp_epochs) for log in logs)
+    assert all(log["lr"] == cfg.learning_rate * min(1, (log["epoch"] + 1) / cfg.lr_warmup_epochs) for log in logs)
     assert all(0 <= log["acc"] <= 1 and log["loss"] > 0 for log in logs)
 
     val_logs = read_jsonl(run / "val.jsonl")
@@ -104,26 +104,26 @@ def test_saved_config(cfg: Config, precision: str) -> None:
     """config.json round trip."""
     cfg = dataclasses.replace(cfg, num_epochs=1, precision=precision, compile=False)
     train(cfg)
-    assert Config.from_dict(json.loads((cfg.dir / CONFIG_FILE).read_text(encoding="utf-8"))) == cfg
+    assert Config.from_dict(json.loads((Path(cfg.run_dir) / CONFIG_FILE).read_text(encoding="utf-8"))) == cfg
 
 
 def test_val_interval(cfg: Config) -> None:
-    """Validation every `val_interval` epochs, and always after the last one."""
-    train(dataclasses.replace(cfg, num_epochs=5, val_interval=2))
-    assert [log["epoch"] for log in read_jsonl(cfg.dir / "val.jsonl")] == [2, 4, 5]
+    """Validation every `val_interval_epochs` epochs, and always after the last one."""
+    train(dataclasses.replace(cfg, num_epochs=5, val_interval_epochs=2))
+    assert [log["epoch"] for log in read_jsonl(Path(cfg.run_dir) / "val.jsonl")] == [2, 4, 5]
 
 
 def test_epochs_have_different_offsets(cfg: Config) -> None:
     """Random offset per epoch: the number of batches varies (deterministically) between epochs."""
     train(dataclasses.replace(cfg, num_epochs=4))
-    steps = [log["step"] for log in read_jsonl(cfg.dir / "val.jsonl")]
+    steps = [log["step"] for log in read_jsonl(Path(cfg.run_dir) / "val.jsonl")]
     assert len({b - a for a, b in zip([0, *steps], steps, strict=False)}) > 1
 
 
 def test_validation_is_deterministic(cfg: Config) -> None:
     """Same negatives at each evaluation: without learning, validation metrics do not change."""
     train(dataclasses.replace(cfg, learning_rate=0.0))
-    val_logs = read_jsonl(cfg.dir / "val.jsonl")
+    val_logs = read_jsonl(Path(cfg.run_dir) / "val.jsonl")
     assert all(log["loss"] == val_logs[0]["loss"] and log["acc"] == val_logs[0]["acc"] for log in val_logs)
 
 
@@ -132,19 +132,19 @@ def test_validation_is_deterministic(cfg: Config) -> None:
     reason="needs CUDA (the CPU-only profiler segfaults with torch 2.11)",
 )
 def test_profiler(cfg: Config) -> None:
-    """`profile_step`: a Chrome trace of a few steps, once."""
-    train(dataclasses.replace(cfg, profile_step=2))
-    files = sorted(path.name for path in (cfg.dir / "profile").iterdir())
+    """`profile_at_step`: a Chrome trace of a few steps, once."""
+    train(dataclasses.replace(cfg, profile_at_step=2))
+    files = sorted(path.name for path in (Path(cfg.run_dir) / "profile").iterdir())
     step = 2 + 1 + 5  # Skipped, warmup, active
     assert files == [f"step_{step}.json"]
-    assert orjson.loads((cfg.dir / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
+    assert orjson.loads((Path(cfg.run_dir) / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
 
 
 def test_no_profiler_after_profile_step(cfg: Config) -> None:
-    """Resuming after `profile_step` does not profile again."""
+    """Resuming after `profile_at_step` does not profile again."""
     train(dataclasses.replace(cfg, num_epochs=1))
-    train(dataclasses.replace(cfg, num_epochs=2, profile_step=1))
-    assert not (cfg.dir / "profile").exists()
+    train(dataclasses.replace(cfg, num_epochs=2, profile_at_step=1))
+    assert not (Path(cfg.run_dir) / "profile").exists()
 
 
 class InterruptedOnCrashError(Exception):
@@ -159,10 +159,10 @@ def test_resume_is_bitwise_identical(
     """Crash at `interrupt_step` (after the work since the last checkpoint), then resume: same final state as
     an uninterrupted run (model, optimizer, scheduler, RNGs, validation metrics)."""
     train(cfg)
-    reference = torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)
-    reference_val = read_jsonl(cfg.dir / "val.jsonl")
+    reference = torch.load(Path(cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)
+    reference_val = read_jsonl(Path(cfg.run_dir) / "val.jsonl")
 
-    resumed_cfg = dataclasses.replace(cfg, workdir=str(tmp_path / "resumed"))
+    resumed_cfg = dataclasses.replace(cfg, run_dir=str(tmp_path / "resumed"))
     write_jsonl = minicpc.train.write_jsonl
 
     def crash(file: Any, infos: dict[str, Any]) -> None:
@@ -176,7 +176,7 @@ def test_resume_is_bitwise_identical(
             train(resumed_cfg)
     train(resumed_cfg)
 
-    resumed = torch.load(resumed_cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    resumed = torch.load(Path(resumed_cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)
     assert (resumed["epoch"], resumed["step"]) == (reference["epoch"], reference["step"])
     assert_same_state_dicts(resumed["model"], reference["model"])
     assert len(resumed["rng"]) == len(reference["rng"]) == 1
@@ -187,7 +187,7 @@ def test_resume_is_bitwise_identical(
     for a, b in zip(resumed["optimizer"]["state"].values(), reference["optimizer"]["state"].values(), strict=True):
         assert_same_state_dicts(a, b)
     # Epochs completed before the crash are not evaluated again
-    resumed_val = read_jsonl(resumed_cfg.dir / "val.jsonl")
+    resumed_val = read_jsonl(Path(resumed_cfg.run_dir) / "val.jsonl")
     assert resumed_val == reference_val
 
 
@@ -216,7 +216,7 @@ def test_ddp(cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "")  # Inherited by the spawned processes
     cfg = dataclasses.replace(cfg, batch_size=4, num_epochs=2)
     train_ddp(cfg)
-    assert {path.name for path in cfg.dir.iterdir()} == {
+    assert {path.name for path in Path(cfg.run_dir).iterdir()} == {
         CONFIG_FILE,
         CHECKPOINT_FILE,
         "train.jsonl",
@@ -224,19 +224,19 @@ def test_ddp(cfg: Config, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
         "epoch_1.pt",
         "epoch_2.pt",
     }
-    logs = read_jsonl(cfg.dir / "train.jsonl")
+    logs = read_jsonl(Path(cfg.run_dir) / "train.jsonl")
     assert [log["step"] for log in logs] == list(range(1, len(logs) + 1))  # Written once
-    assert [log["epoch"] for log in read_jsonl(cfg.dir / "val.jsonl")] == [1, 2]
-    checkpoint = torch.load(cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    assert [log["epoch"] for log in read_jsonl(Path(cfg.run_dir) / "val.jsonl")] == [1, 2]
+    checkpoint = torch.load(Path(cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)
     assert len(checkpoint["rng"]) == 2
     assert not torch.equal(checkpoint["rng"][0]["generator"], checkpoint["rng"][1]["generator"])
 
-    resumed_cfg = dataclasses.replace(cfg, workdir=str(tmp_path / "resumed"), num_epochs=1)
+    resumed_cfg = dataclasses.replace(cfg, run_dir=str(tmp_path / "resumed"), num_epochs=1)
     train_ddp(resumed_cfg)
     train_ddp(dataclasses.replace(resumed_cfg, num_epochs=2))
-    resumed = torch.load(resumed_cfg.dir / CHECKPOINT_FILE, weights_only=True)
+    resumed = torch.load(Path(resumed_cfg.run_dir) / CHECKPOINT_FILE, weights_only=True)
     assert_same_state_dicts(resumed["model"], checkpoint["model"])
-    assert read_jsonl(resumed_cfg.dir / "val.jsonl") == read_jsonl(cfg.dir / "val.jsonl")
+    assert read_jsonl(Path(resumed_cfg.run_dir) / "val.jsonl") == read_jsonl(Path(cfg.run_dir) / "val.jsonl")
     with pytest.raises(ValueError, match="saved with 2 processes, resuming with 1"):
         train(dataclasses.replace(resumed_cfg, num_epochs=3))
 
@@ -286,9 +286,9 @@ def test_cli_train(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     calls = []
     monkeypatch.setattr(minicpc.__main__, "train", calls.append)
     config = tmp_path / "cpc.toml"
-    config.write_text('workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
+    config.write_text('run_dir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
     run_main(monkeypatch, "train", str(config))
-    assert calls == [Config(workdir="w", train_manifest="t.csv", val_manifest="v.csv", model=CPCConfig())]
+    assert calls == [Config(run_dir="w", train_manifest="t.csv", val_manifest="v.csv", model=CPCConfig())]
 
 
 def test_cli_extract(monkeypatch: pytest.MonkeyPatch) -> None:

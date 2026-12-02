@@ -88,22 +88,22 @@ class Predictor(nn.Module):
     def __init__(
         self,
         hidden_size: int,
-        num_predicts: int,
+        num_predictions: int,
         seq_len: int,
         dropout: float,
-        fully_connected_dim: int,
+        ffn_dim: int,
         num_heads: int,
-        prediction_dropout: float = 0.0,
+        output_dropout: float = 0.0,
     ) -> None:
         super().__init__()
         self.hidden_size = hidden_size
-        self.num_predicts = num_predicts
-        self.prediction_dropout = nn.Dropout(prediction_dropout)
+        self.num_predictions = num_predictions
+        self.output_dropout = nn.Dropout(output_dropout)
         self.fully_connected = nn.Sequential(
-            nn.Linear(hidden_size, fully_connected_dim),
+            nn.Linear(hidden_size, ffn_dim),
             nn.ReLU(),
             nn.Dropout(dropout),
-            nn.Linear(fully_connected_dim, hidden_size * num_predicts),
+            nn.Linear(ffn_dim, hidden_size * num_predictions),
         )
         self.multihead = MultiHeadAttention(hidden_size, hidden_size, num_heads, dropout, seq_len)
         self.last_linear = nn.Linear(hidden_size, hidden_size)
@@ -113,9 +113,9 @@ class Predictor(nn.Module):
     def forward(self, x: Tensor) -> Tensor:
         y = self.ln_multihead(x + self.multihead(x))
         bsz, seqlen, _ = y.size()
-        x = self.fully_connected(y).view(bsz, seqlen, self.num_predicts, self.hidden_size)
-        y = y.view(bsz, seqlen, 1, self.hidden_size).expand(bsz, seqlen, self.num_predicts, self.hidden_size)
-        return self.prediction_dropout(self.ln_fully_connected(self.last_linear(x + y)))
+        x = self.fully_connected(y).view(bsz, seqlen, self.num_predictions, self.hidden_size)
+        y = y.view(bsz, seqlen, 1, self.hidden_size).expand(bsz, seqlen, self.num_predictions, self.hidden_size)
+        return self.output_dropout(self.ln_fully_connected(self.last_linear(x + y)))
 
 
 class GraphedLSTM:
@@ -187,12 +187,12 @@ class CPC(nn.Module):
         self.auto_regressive = nn.LSTM(hidden_size, hidden_size, cfg.num_lstm_layers, batch_first=True)
         self.predictor = Predictor(
             hidden_size,
-            cfg.num_predicts,
-            cfg.window_size // self.downsampling_factor - cfg.num_predicts,
-            cfg.dropout,
-            cfg.fully_connected_dim,
-            cfg.num_heads,
-            cfg.prediction_dropout,
+            cfg.num_predictions,
+            cfg.window_size // self.downsampling_factor - cfg.num_predictions,
+            cfg.predictor_dropout,
+            cfg.predictor_ffn_dim,
+            cfg.predictor_num_heads,
+            cfg.predictor_output_dropout,
         )
         self._graphed_auto_regressive: GraphedLSTM | None = None  # Not a submodule: same state dict keys
 
@@ -222,7 +222,7 @@ class CPC(nn.Module):
             latent = self.encoder(torch.cat((past, future), dim=0)).permute(0, 2, 1)
             latent_past, latent_future = torch.tensor_split(latent, 2, dim=0)
         contextual_past = self._auto_regressive(latent_past)
-        predictions = self.predictor(contextual_past[:, : -self.predictor.num_predicts])
+        predictions = self.predictor(contextual_past[:, : -self.predictor.num_predictions])
         return predictions, latent_future
 
     def extract_features(self, x: Tensor) -> list[Tensor]:

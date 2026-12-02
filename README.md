@@ -35,7 +35,7 @@ For several GPUs (DDP), launch one process per GPU, with:
 
 ### Configuration and setup
 
-The configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required.
+The configuration is a TOML file. Only `run_dir`, `train_manifest` and `val_manifest` are required.
 
 The model architecture goes in an optional `[model]` table. See the [defaults](./src/minicpc/config.py) and the two
 shipped configurations: [configs/cpc-small.toml](./configs/cpc-small.toml)
@@ -51,11 +51,11 @@ Manifests use the following format: a CSV or JSONL file with columns `fileid`, `
 A simple script to create the manifest files for training on LibriSpeech can be found in
 [scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
 
-The working directory contains:
+The run directory contains:
 - `config.json`: the full configuration, including the model configuration under `"model"`.
 - `epoch_{n}.pt`: model weights after each epoch.
-- `checkpoint.pt`: the full training state used to resume. It is overwritten every `save_interval` steps and at the
-  end of each epoch.
+- `checkpoint.pt`: the full training state used to resume. It is overwritten every `save_interval_steps` steps and at
+  the end of each epoch.
 - `train.jsonl` and `val.jsonl`: the logs, one JSON object per line.
 
 Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default).

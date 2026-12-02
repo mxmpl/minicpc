@@ -12,7 +12,7 @@ def test_read_config(tmp_path: Path) -> None:
     path = tmp_path / "cpc.toml"
     path.write_text(
         """
-workdir = "run"
+run_dir = "run"
 train_manifest = "train.csv"
 val_manifest = "val.csv"
 batch_size = 8
@@ -26,20 +26,18 @@ num_lstm_layers = 1
     )
     cfg = read_config(path)
     assert cfg == Config(
-        workdir="run",
+        run_dir="run",
         train_manifest="train.csv",
         val_manifest="val.csv",
         batch_size=8,
         learning_rate=1e-3,
         model=CPCConfig(hidden_size=64, num_lstm_layers=1),
     )
-    assert cfg.dir.is_absolute()
-    assert cfg.dir.name == "run"
 
 
 def test_read_config_without_model_table(tmp_path: Path) -> None:
     path = tmp_path / "cpc.toml"
-    path.write_text('workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
+    path.write_text('run_dir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n', encoding="utf-8")
     assert read_config(path).model == CPCConfig()
 
 
@@ -47,7 +45,7 @@ def test_read_config_without_model_table(tmp_path: Path) -> None:
 def test_read_config_unknown_key(tmp_path: Path, table: str, key: str) -> None:
     path = tmp_path / "cpc.toml"
     path.write_text(
-        f'workdir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n{table}{key} = 1\n', encoding="utf-8"
+        f'run_dir = "w"\ntrain_manifest = "t.csv"\nval_manifest = "v.csv"\n{table}{key} = 1\n', encoding="utf-8"
     )
     with pytest.raises(TypeError, match=key):
         read_config(path)
@@ -71,48 +69,53 @@ def test_big_config() -> None:
     epoch 32."""
     cfg = read_config(ROOT / "configs" / "cpc-big.toml")
     assert (cfg.batch_size, cfg.num_epochs, cfg.group_size) == (512, 50, 16)
-    assert cfg.model == CPCConfig(hidden_size=512, num_lstm_layers=4, prediction_dropout=0.5)
+    assert cfg.model == CPCConfig(hidden_size=512, num_lstm_layers=4, predictor_output_dropout=0.5)
 
 
 def test_recipe_defaults() -> None:
     """CPC3 recipe: lr 2e-4, ramp over 10 epochs, no clipping, 128 negatives, batch 64 (8 per GPU x 8 GPUs), so
     groups of 8 windows of one speaker drawing their negatives among themselves."""
-    cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
-    assert (cfg.learning_rate, cfg.lr_ramp_epochs, cfg.batch_size, cfg.negative_samples) == (2e-4, 10, 64, 128)
+    cfg = Config(run_dir="w", train_manifest="t", val_manifest="v")
+    assert (cfg.learning_rate, cfg.lr_warmup_epochs, cfg.batch_size, cfg.num_negatives) == (2e-4, 10, 64, 128)
     assert cfg.group_size == 8
     assert not hasattr(cfg, "max_grad_norm")  # No clipping at all, the norm is only logged
     assert cfg.model == CPCConfig(
-        hidden_size=256, window_size=20480, num_predicts=12, num_lstm_layers=2, num_heads=8, dropout=0.1
+        hidden_size=256,
+        window_size=20480,
+        num_predictions=12,
+        num_lstm_layers=2,
+        predictor_num_heads=8,
+        predictor_dropout=0.1,
     )
 
 
 def test_model_config_from_dict() -> None:
     model = CPCConfig(hidden_size=32)
-    full = dataclasses.asdict(Config(workdir="w", train_manifest="t", val_manifest="v", model=model))
+    full = dataclasses.asdict(Config(run_dir="w", train_manifest="t", val_manifest="v", model=model))
     assert CPCConfig.from_dict(full) == model
     assert CPCConfig.from_dict(dataclasses.asdict(model)) == model
 
 
 def test_config_from_dict() -> None:
-    cfg = Config(workdir="w", train_manifest="t", val_manifest="v", model=CPCConfig(hidden_size=32))
+    cfg = Config(run_dir="w", train_manifest="t", val_manifest="v", model=CPCConfig(hidden_size=32))
     assert Config.from_dict(dataclasses.asdict(cfg)) == cfg
-    assert Config.from_dict({"workdir": "w", "train_manifest": "t", "val_manifest": "v"}).model == CPCConfig()
+    assert Config.from_dict({"run_dir": "w", "train_manifest": "t", "val_manifest": "v"}).model == CPCConfig()
 
 
 def test_speed_defaults() -> None:
-    cfg = Config(workdir="w", train_manifest="t", val_manifest="v")
+    cfg = Config(run_dir="w", train_manifest="t", val_manifest="v")
     assert (cfg.precision, cfg.compile) == ("auto", True)
 
 
 def test_invalid_precision() -> None:
     with pytest.raises(ValueError, match="precision"):
-        Config(workdir="w", train_manifest="t", val_manifest="v", precision="fp8")  # ty: ignore[invalid-argument-type]
+        Config(run_dir="w", train_manifest="t", val_manifest="v", precision="fp8")  # ty: ignore[invalid-argument-type]
 
 
 def test_max_grad_norm_is_rejected(tmp_path: Path) -> None:
     """Gradient clipping was removed: old configurations fail loudly instead of silently not clipping."""
     path = tmp_path / "cpc.toml"
-    path.write_text('workdir = "w"\ntrain_manifest = "t"\nval_manifest = "v"\nmax_grad_norm = 1.0\n', encoding="utf-8")
+    path.write_text('run_dir = "w"\ntrain_manifest = "t"\nval_manifest = "v"\nmax_grad_norm = 1.0\n', encoding="utf-8")
     with pytest.raises(TypeError, match="max_grad_norm"):
         read_config(path)
 
@@ -120,7 +123,7 @@ def test_max_grad_norm_is_rejected(tmp_path: Path) -> None:
 @pytest.mark.parametrize("group_size", [0, 5])
 def test_invalid_group_size(group_size: int) -> None:
     with pytest.raises(ValueError, match="group_size must divide batch_size"):
-        Config(workdir="w", train_manifest="t", val_manifest="v", batch_size=64, group_size=group_size)
+        Config(run_dir="w", train_manifest="t", val_manifest="v", batch_size=64, group_size=group_size)
 
 
 def test_frozen() -> None:
