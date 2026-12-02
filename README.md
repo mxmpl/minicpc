@@ -59,6 +59,7 @@ The run directory contains:
 - `train.jsonl` and `val.jsonl`: the logs, one JSON object per line.
 
 Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default).
+It uses [sox-effects](https://pypi.org/project/sox-effects/), which requires libsox (e.g. `apt install libsox3` or `brew install sox`).
 
 Audio is decoded with [torchcodec](https://github.com/meta-pytorch/torchcodec), which requires FFmpeg (versions 4 to 9).
 Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.

@@ -60,8 +60,8 @@ jobs:
           enable-cache: false
           python-version: ${{ matrix.python-version }}
 
-      - name: Install FFmpeg # Required by torchcodec
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg and SoX # FFmpeg: required by torchcodec. SoX: libsox for sox-effects, CLI for the tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg sox
 
       - name: Install the project
         run: uv sync --locked --dev
@@ -89,8 +89,8 @@ jobs:
           enable-cache: false
           python-version: "3.12"
 
-      - name: Install FFmpeg # Required by torchcodec
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - name: Install FFmpeg and SoX # FFmpeg: required by torchcodec. SoX: libsox for sox-effects, CLI for the tests
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg sox
 
       - name: Install the project
         run: uv sync --resolution lowest-direct --dev
