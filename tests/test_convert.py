@@ -143,6 +143,16 @@ def test_qkv_concatenation() -> None:
         assert torch.equal(qkv[i * CFG.hidden_size : (i + 1) * CFG.hidden_size], weight)
 
 
+def test_cpc2_mask_embedding_dropped() -> None:
+    """CPC2 (fork of CPC3) saves a masking embedding, only used in training."""
+    checkpoint = cpc3_checkpoint(cpc3_args(CFG))
+    expected = cpc3_to_state_dict(checkpoint)
+    checkpoint["gEncoder"]["mask_emb"] = torch.rand(CFG.hidden_size)
+    converted = cpc3_to_state_dict(checkpoint)
+    assert converted.keys() == expected.keys()
+    assert all(torch.equal(converted[key], expected[key]) for key in expected)
+
+
 @pytest.mark.parametrize("part", ["gEncoder", "cpcCriterion"])
 def test_unknown_keys(part: str) -> None:
     checkpoint = cpc3_checkpoint(cpc3_args(CFG))

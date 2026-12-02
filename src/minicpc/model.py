@@ -10,14 +10,12 @@ import torch
 import torch.nn.functional as F
 from torch import Tensor, nn
 
-from .config import CPCConfig
+from .config import CONFIG_FILE, CPCConfig
 from .convert import CPC3_ARGS_FILE, cpc3_config, cpc3_to_state_dict, is_cpc3_checkpoint
 from .registry import resolve_pretrained
 from .utils import load_checkpoint, read_sibling_json
 
 __all__ = ["CONFIG_FILE", "CPC"]
-
-CONFIG_FILE = "config.json"
 
 
 def relative_shift(x: Tensor) -> Tensor:

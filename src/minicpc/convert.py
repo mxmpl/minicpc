@@ -52,6 +52,7 @@ _PREDICTOR_RENAMES = {
     "last_linear.bias": "last_linear.bias",
 }
 _PREDICTOR_DROPPED = {"multihead.Att.mask", "multihead.Att.z"}  # Constant buffers
+_MODEL_DROPPED = {"mask_emb"}
 
 
 class UnsupportedCPC3CheckpointError(ValueError):
@@ -99,7 +100,7 @@ def _convert_model(model: Mapping[str, Tensor]) -> dict[str, Tensor]:
             state_dict[f"encoder.{index}.norm.{name}"] = value.reshape(-1)
         elif key.startswith("gAR.baseNet."):
             state_dict["auto_regressive." + key.removeprefix("gAR.baseNet.")] = value
-        else:
+        elif key not in _MODEL_DROPPED:
             msg = f"Unexpected key in CPC3 model: {key}"
             raise UnsupportedCPC3CheckpointError(msg)
     return state_dict

@@ -1,8 +1,12 @@
+import functools
+import http.server
 import os
 import sys
+import threading
 import types
 from collections.abc import Callable, Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import torch
@@ -87,3 +91,22 @@ def make_corpus(tmp_path: Path, write_audio: WriteAudio) -> MakeCorpus:
         return manifest
 
     return make
+
+
+class QuietHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-argument-shadowing]
+        pass
+
+
+@pytest.fixture
+def http_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, Path]]:
+    """Serve `tmp_path / "www"` over HTTP; the torch hub cache is redirected to `tmp_path / "hub"`."""
+    root = tmp_path / "www"
+    root.mkdir()
+    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "hub"))
+    handler = functools.partial(QuietHandler, directory=root)
+    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        yield f"http://127.0.0.1:{server.server_address[1]}", root
+        server.shutdown()

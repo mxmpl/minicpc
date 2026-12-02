@@ -1,11 +1,6 @@
 import dataclasses
-import functools
-import http.server
 import json
-import threading
-from collections.abc import Iterator
 from pathlib import Path
-from typing import Any
 
 import pytest
 import torch
@@ -14,7 +9,6 @@ from hypothesis import strategies as st
 
 from minicpc.config import Config, CPCConfig
 from minicpc.model import CONFIG_FILE, CPC, MultiHeadAttention, Predictor, relative_shift
-from minicpc.registry import PRETRAINED, Pretrained, resolve_pretrained
 
 
 @given(batch=st.integers(1, 3), length=st.integers(1, 12), seed=st.integers(0, 2**32 - 1))
@@ -207,25 +201,6 @@ def test_from_pretrained_without_config(tmp_path: Path) -> None:
         assert_same_weights(CPC.from_pretrained(tmp_path / "weights.pt"), model)
 
 
-class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-argument-shadowing]
-        pass
-
-
-@pytest.fixture
-def http_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, Path]]:
-    """Serve `tmp_path / "www"` over HTTP; the torch hub cache is redirected to `tmp_path / "hub"`."""
-    root = tmp_path / "www"
-    root.mkdir()
-    monkeypatch.setenv("TORCH_HOME", str(tmp_path / "hub"))
-    handler = functools.partial(QuietHandler, directory=root)
-    with http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler) as server:
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        yield f"http://127.0.0.1:{server.server_address[1]}", root
-        server.shutdown()
-
-
 def test_from_pretrained_url(saved: tuple[CPC, Path], http_root: tuple[str, Path], tmp_path: Path) -> None:
     model, path = saved
     url, root = http_root
@@ -244,25 +219,3 @@ def test_from_pretrained_url_without_config(http_root: tuple[str, Path]) -> None
     torch.save(model.state_dict(), root / "weights.pt")
     with pytest.warns(UserWarning, match="default model config"):
         assert_same_weights(CPC.from_pretrained(f"{url}/weights.pt"), model)
-
-
-# Registry of pretrained models
-
-
-def test_registry() -> None:
-    for name, entry in PRETRAINED.items():
-        assert entry.url.startswith("https://")
-        assert resolve_pretrained(name) == entry.url
-    for path in ("epoch_1.pt", Path("librilight-60k"), "https://example.com/a.pt"):
-        assert resolve_pretrained(path) is path
-
-
-def test_from_pretrained_name(
-    saved: tuple[CPC, Path], http_root: tuple[str, Path], monkeypatch: pytest.MonkeyPatch
-) -> None:
-    model, path = saved
-    url, root = http_root
-    for name in ("epoch_1.pt", CONFIG_FILE):
-        (root / name).write_bytes((path / name).read_bytes())
-    monkeypatch.setitem(PRETRAINED, "tiny", Pretrained(f"{url}/epoch_1.pt", "test"))
-    assert_same_weights(CPC.from_pretrained("tiny"), model)

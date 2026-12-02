@@ -4,7 +4,9 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, Literal
 
-__all__ = ["CPCConfig", "Config", "read_config"]
+__all__ = ["CONFIG_FILE", "CPCConfig", "Config", "read_config"]
+
+CONFIG_FILE = "config.json"
 
 
 @dataclasses.dataclass(frozen=True)

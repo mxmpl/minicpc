@@ -82,19 +82,50 @@ Pretrained models can also be loaded by name, in Python or with `python -m minic
 model = CPC.from_pretrained("librilight-60k")
 ```
 Run `python -m minicpc list` to see the registered models.
-Checkpoints are downloaded once and cached by torch hub.
+They are downloaded once into the torch.hub cache (`~/.cache/torch/hub/minicpc`), and checked against their SHA-256.
+To download them in advance (e.g. on a cluster whose compute nodes have no internet access):
 
-| Name              | Description                                  |
-| ----------------- | -------------------------------------------- |
-| `librilight-60k`  | Libri-light baseline, trained on 60k hours   |
-| `librilight-6k`   | Libri-light baseline, trained on 6k hours    |
-| `librilight-600h` | Libri-light baseline, trained on 600 hours   |
+```bash
+python -m minicpc download librilight-60k 'stela-*'  # or '*' for all of them
+```
 
-These three checkpoints have no prediction network: only the encoder and the LSTM are pretrained.
+| Name                     | Description                                                                            | Predictor |
+| ------------------------ | -------------------------------------------------------------------------------------- | --------- |
+| `librilight-60k`         | Libri-light baseline, trained on 60k hours                                             | No        |
+| `librilight-6k`          | Libri-light baseline, trained on 6k hours                                              | No        |
+| `librilight-600h`        | Libri-light baseline, trained on 600 hours                                             | No        |
+| `gslm-cpc-big-6k`        | CPC big of [GSLM][gslm], 6k hours of Libri-light filtered with a CTC model             | No        |
+| `zr2021-cpc-big-6k`      | CPC big of the [ZeroSpeech 2021 baseline][zr2021], same training data as above         | Yes       |
+| `zr2021-cpc-small-ls100` | CPC small of the [ZeroSpeech 2021 baseline][zr2021], trained on LibriSpeech 100h       | Yes       |
+| `stela-audiobooks-1024h` | CPC small of [Lavechin et al. (2024)][cognition], trained on 1,024 hours of audiobooks | Yes       |
+| `stela-seedlings-1024h`  | CPC small of STELA ([BabySLM][babyslm]), 1,024 hours of child-centered long-forms      | Yes       |
+| `stela-providence-128h`  | CPC small of STELA ([BabySLM][babyslm]), 128 hours of child-parent interactions        | Yes       |
+
+Without a prediction network, only the encoder and the LSTM are pretrained.
+The `stela-*` checkpoints are distributed with [BabySLM][babyslm].
+The audiobooks one is the speech-biased learner trained on 1,024 hours of audiobooks in Experiment 2
+of [Lavechin et al. (2024)][cognition].
+
+The 630 models of [Poli et al. (2025)][ipl], hosted on [Hugging Face][ipl-hf], are loaded as `ipl:{name}`:
+
+```bash
+python -m minicpc list 'ipl:*'                  # all the ipl: models
+python -m minicpc download 'ipl:scratch_eng-*'  # shell-style patterns are accepted
+```
+```python
+model = CPC.from_pretrained("ipl:eng-500h_jpn-004h/s000_s124")
+```
+
+[gslm]: https://github.com/facebookresearch/fairseq/tree/main/examples/textless_nlp/gslm
+[zr2021]: https://github.com/zerospeech/zerospeech2021_baseline
+[babyslm]: https://github.com/MarvinLvn/BabySLM
+[cognition]: https://doi.org/10.1016/j.cognition.2024.105734
+[ipl]: https://doi.org/10.34842/y89t-6q31
+[ipl-hf]: https://huggingface.co/mpoli/initial-phonetic-learning
 
 ### Extract intermediate representations
 
-To extract features with a pretrained model (minicpc or CPC3, local path, URL or registered name):
+To extract features with a pretrained model (minicpc or CPC3, local path, URL or name):
 
 ```bash
 python -m minicpc extract model manifest output
