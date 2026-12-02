@@ -1,6 +1,6 @@
 # Contrastive Predictive Coding for audio
 
-This repository provides a minimal reimplementation of Constrastive Predictive Coding (CPC) for audio.
+This repository provides a minimal reimplementation of Contrastive Predictive Coding (CPC) for audio.
 It provides a simple and fast implementation to facilitate iteration.
 The original code can be found here: https://github.com/bootphon/CPC3.
 
@@ -43,7 +43,7 @@ shipped configurations: [configs/cpc-small.toml](./configs/cpc-small.toml)
 (ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512, dropout 0.5 on the predictions).
 
 `batch_size` is the global batch, split evenly over the GPUs. Batches are made of groups of `group_size` windows
-(8, as CPC3) from one speaker, which draw their negatives among themselves; whatever the number of GPUs.
+(8, as CPC3) from one speaker, which draw their negatives among themselves, whatever the number of GPUs.
 Resuming needs the same number of GPUs.
 
 Manifests use the following format: a CSV or JSONL file with columns `fileid`, `path` and `num_samples`
@@ -66,8 +66,8 @@ Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
 
 ### Pretrained models
 
-To load a pretrained model, either a minicpc checkpoint (with its `config.json` in the same directory) or a CPC3
-checkpoint (`checkpoint_{epoch}.pt`, with `checkpoint_args.json` in the same directory), from a local path or a URL.
+A pretrained model can be loaded from either a minicpc checkpoint (with its `config.json` in the same directory) or a CPC3
+checkpoint (`checkpoint_{epoch}.pt`, with `checkpoint_args.json` in the same directory), as a local path or a URL.
 
 ```python
 from minicpc import CPC
@@ -131,7 +131,7 @@ To extract features with a pretrained model (minicpc or CPC3, local path, URL or
 python -m minicpc extract model manifest output
 ```
 
-You will get subdirectory `output/0` for the output of the convolutional encoder, and one subdirectory
+You will get a subdirectory `output/0` for the output of the convolutional encoder, and one subdirectory
 `output/{k}` per LSTM layer `k`.
 
 ## Tests

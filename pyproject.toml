@@ -1,9 +1,24 @@
 [project]
 name = "minicpc"
-version = "0.1.0"
+version = "0.1.1"
 description = "Minimal implementation of CPC training"
+readme = "README.md"
 requires-python = ">=3.12"
+license = "MIT"
 authors = [{ name = "Maxime Poli" }]
+keywords = ["audio", "cpc", "pytorch", "self-supervised learning", "speech"]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Intended Audience :: Science/Research",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Multimedia :: Sound/Audio :: Speech",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+]
 dependencies = [
   "more-itertools>=10.6.0",
   "numpy>=2.2.3",
@@ -15,6 +30,10 @@ dependencies = [
   "torchcodec>=0.17.0",
   "tqdm>=4.67.1",
 ]
+
+[project.urls]
+Issues = "https://github.com/mxmpl/minicpc/issues"
+Repository = "https://github.com/mxmpl/minicpc"
 
 [dependency-groups]
 dev = [
