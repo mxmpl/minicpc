@@ -232,8 +232,8 @@ def strict_fp32() -> Iterator[None]:
 
 @needs_cuda
 @pytest.mark.usefixtures("strict_fp32")
-@pytest.mark.parametrize("compile", [False, True])
-def test_triton_loss_matches_pytorch(monkeypatch: pytest.MonkeyPatch, compile: bool) -> None:
+@pytest.mark.parametrize("torch_compile", [False, True])
+def test_triton_loss_matches_pytorch(monkeypatch: pytest.MonkeyPatch, torch_compile: bool) -> None:
     """InfoNCELoss with the Triton negatives (compiled or not) against the PyTorch gather, same negatives: losses,
     accuracies and gradients, in exact float32."""
     criterion = InfoNCELoss(group_size=4, num_predicts=12, negative_samples=128)
@@ -245,7 +245,7 @@ def test_triton_loss_matches_pytorch(monkeypatch: pytest.MonkeyPatch, compile: b
         losses, accuracies = fn(p, x, torch.Generator("cuda").manual_seed(0))
         return [losses, accuracies, *torch.autograd.grad(losses.sum(), [p, x])]
 
-    actual = run(torch.compile(criterion) if compile else criterion)
+    actual = run(torch.compile(criterion) if torch_compile else criterion)
     monkeypatch.setattr(loss, "HAS_TRITON", False)
     expected = run(criterion)
     for a, e in zip(actual, expected, strict=True):

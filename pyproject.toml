@@ -11,7 +11,7 @@ dependencies = [
   "polars>=1.24.0",
   "sox-effects>=0.1.0",
   "torch>=2.11.0",
-  "torchaudio>=2.11.1",
+  "torchaudio>=2.11.0",
   "torchcodec>=0.17.0",
   "tqdm>=4.67.1",
 ]
@@ -35,6 +35,9 @@ build-backend = "flit_core.buildapi"
 addopts = ["--strict-markers"]
 filterwarnings = [
   "error",
+  # Raised by Triton's code generator on Python 3.14 when compiling a new kernel (cold cache): as an error, it makes
+  # the Inductor kernel compilation fail.
+  "ignore:AnnAssign.__init__ missing 1 required positional argument:DeprecationWarning",
   # Raised by torch.compile when it inspects a non-leaf input (the predictor gets the LSTM output). Dynamo hides it
   # with `torch._logging.hide_warnings`, which only works when warnings are displayed, not turned into errors.
   "ignore:The .grad attribute of a Tensor that is not a leaf Tensor:UserWarning",
@@ -57,7 +60,38 @@ select = [
   "performance",
   "style",
   "security",
+  "ANN",  # flake8-annotations
+  "FBT",  # flake8-boolean-trap
+  "B",  # flake8-bugbear
+  "A",  # flake8-builtins
+  "PT",  # flake8-pytest-style
+  "RET",  # flake8-return
+  "SIM",  # flake8-simplify
+  "TC",  # flake8-type-checking
+  "ARG",  # flake8-unused-arguments
+  "PTH",  # flake8-use-pathlib
+  "N",  # pep8-naming
+  "PERF",  # Perflint
+  "E",  # pycodestyle
+  "PLW",  # Pylint
+  "UP",  # pyupgrade
+  "FURB",  # refurb
+  "RUF",  # Ruff
 ]
+ignore = ["any-type"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = [
+  "boolean-type-hint-positional-argument",
+]
+"src/minicpc/kernels.py" = [
+  "boolean-type-hint-positional-argument",
+  "invalid-argument-name",
+  "missing-type-function-argument",
+]
+
+[tool.ruff.lint.pep8-naming]
+extend-ignore-names = ["F"]  # from torch.nn import functional as F
 
 [tool.ty.src]
 exclude = ["tests/CPC3"]

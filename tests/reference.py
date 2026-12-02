@@ -26,7 +26,7 @@ class _CPUTorch:
         return getattr(torch, name)
 
     @staticmethod
-    def ones(*size: Any, device: Any = None, **kwargs: Any) -> Tensor:
+    def ones(*size: Any, device: Any = None, **kwargs: Any) -> Tensor:  # ruff: ignore[unused-static-method-argument]
         return torch.ones(*size, **kwargs)
 
 

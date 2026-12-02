@@ -12,7 +12,7 @@ if __name__ == "__main__":
     parser.add_argument("manifest")
     args = parser.parse_args()
     root = Path(args.root).resolve()
-    with Path(args.manifest).open("w", newline="") as csvfile:
+    with Path(args.manifest).open("w", encoding="utf-8", newline="") as csvfile:
         writer = csv.DictWriter(csvfile, fieldnames=["fileid", "path", "num_samples", "speaker"])
         writer.writeheader()
         for file in tqdm(sorted(root.glob("*/*/*.flac"))):

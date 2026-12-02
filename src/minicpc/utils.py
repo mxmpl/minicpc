@@ -2,7 +2,7 @@ import dataclasses
 import hashlib
 import json
 import os
-import subprocess  # noqa: S404
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
 from collections.abc import Iterable
 from contextlib import AbstractContextManager, nullcontext
 from functools import cached_property
@@ -37,10 +37,11 @@ def read_sibling_json(path: str | PathLike, name: str) -> dict[str, Any] | None:
         sibling = Path(path).parent / name
         return json.loads(sibling.read_text(encoding="utf-8")) if sibling.is_file() else None
     try:
-        with urlopen(urljoin(str(path), name)) as response:  # noqa: S310 (http(s) only, checked by is_url)
+        with urlopen(urljoin(str(path), name)) as response:  # ruff: ignore[suspicious-url-open-usage] (http(s) only, checked by is_url)
             return json.load(response)
     except HTTPError as error:
         if error.code == 404:
+            error.close()
             return None
         raise
 

@@ -127,6 +127,10 @@ def test_validation_is_deterministic(cfg: Config) -> None:
     assert all(log["loss"] == val_logs[0]["loss"] and log["acc"] == val_logs[0]["acc"] for log in val_logs)
 
 
+@pytest.mark.skipif(
+    not torch.cuda.is_available(),
+    reason="needs CUDA (the CPU-only profiler segfaults with torch 2.11)",
+)
 def test_profiler(cfg: Config) -> None:
     """`profile_step`: a Chrome trace of a few steps, once."""
     train(dataclasses.replace(cfg, profile_step=2))
@@ -143,7 +147,7 @@ def test_no_profiler_after_profile_step(cfg: Config) -> None:
     assert not (cfg.dir / "profile").exists()
 
 
-class Interrupted(Exception):
+class InterruptedOnCrashError(Exception):
     pass
 
 
@@ -164,11 +168,11 @@ def test_resume_is_bitwise_identical(
     def crash(file: Any, infos: dict[str, Any]) -> None:
         write_jsonl(file, infos)
         if infos["step"] == interrupt_step and "lr" in infos:
-            raise Interrupted
+            raise InterruptedOnCrashError
 
     with monkeypatch.context() as patch:  # Not `monkeypatch.undo()`, which would also undo `cpu_only`
         patch.setattr(minicpc.train, "write_jsonl", crash)
-        with pytest.raises(Interrupted):
+        with pytest.raises(InterruptedOnCrashError):
             train(resumed_cfg)
     train(resumed_cfg)
 

@@ -184,7 +184,7 @@ def test_same_speaker_batches(
     for batch in batches:
         assert len(batch) == batch_size  # Partial batches are dropped
         assert len({files[index]["speaker"] for index, _, _ in batch}) == 1
-        assert all(0 <= start and start + window_size <= files[index]["num_samples"] for index, start, _ in batch)
+        assert all(start >= 0 and start + window_size <= files[index]["num_samples"] for index, start, _ in batch)
     # Per speaker, all windows but those of the dropped partial batch are used
     for speaker in {file["speaker"] for file in files}:
         offset = next(iter(offsets)) if offsets else None

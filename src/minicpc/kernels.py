@@ -29,7 +29,7 @@ def _forward_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
     PRECISION: tl.constexpr,
-):
+) -> None:
     bw = tl.program_id(0).to(tl.int64)
     offs_k = tl.arange(0, BLOCK_K)
     offs_n = tl.program_id(1) * BLOCK_N + tl.arange(0, BLOCK_N)
@@ -66,7 +66,7 @@ def _backward_kernel(
     BLOCK_N: tl.constexpr,
     BLOCK_D: tl.constexpr,
     PRECISION: tl.constexpr,
-):
+) -> None:
     bw = tl.program_id(0).to(tl.int64)
     offs_k = tl.arange(0, BLOCK_K)
     offs_d = tl.program_id(1) * BLOCK_D + tl.arange(0, BLOCK_D)
@@ -150,7 +150,7 @@ def _negative_logits_backward(
     return grad_predictions, grad_latent
 
 
-def _setup_context(ctx: torch.autograd.function.FunctionCtx, inputs: tuple, output: Tensor) -> None:
+def _setup_context(ctx: torch.autograd.function.FunctionCtx, inputs: tuple, output: Tensor) -> None:  # ruff: ignore[unused-function-argument]
     predictions, latent, indices, tf32 = inputs
     ctx.save_for_backward(predictions, latent, indices)
     ctx.tf32 = tf32  # ty: ignore[missing-attribute]

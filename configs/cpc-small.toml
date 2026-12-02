@@ -1,3 +1,4 @@
 workdir = "/path/to/workdir/cpc-small"
 train_manifest = "/path/to/manifests/train-clean-100.csv"
 val_manifest = "/path/to/manifests/dev-clean.csv"
+augment_past = false  # false by default, set to true to enable data augmentation

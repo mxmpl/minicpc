@@ -157,7 +157,7 @@ class GraphedLSTM:
 
 class _ReplayLSTM(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, graphed: GraphedLSTM, x: Tensor, *params: Tensor) -> Tensor:
+    def forward(ctx: Any, graphed: GraphedLSTM, x: Tensor, *params: Tensor) -> Tensor:  # ruff: ignore[unused-static-method-argument]
         ctx.graphed = graphed
         graphed.static_input.copy_(x)
         graphed.forward_graph.replay()
@@ -236,8 +236,17 @@ class CPC(nn.Module):
         outputs = [x]
         for weights in lstm.all_weights:  # [w_ih, w_hh, b_ih, b_hh] of each layer
             flat = torch.cat([w.flatten() for w in weights]).split([w.numel() for w in weights])
-            weights = [f.view_as(w) for f, w in zip(flat, weights, strict=True)]
-            x, _, _ = torch.lstm(x, (zeros, zeros), weights, lstm.bias, 1, 0.0, False, False, lstm.batch_first)
+            x, _, _ = torch.lstm(
+                input=x,
+                hx=(zeros, zeros),
+                params=[f.view_as(w) for f, w in zip(flat, weights, strict=True)],
+                has_biases=lstm.bias,
+                num_layers=1,
+                dropout=0.0,
+                train=False,
+                bidirectional=False,
+                batch_first=lstm.batch_first,
+            )
             outputs.append(x)
         return outputs
 
@@ -249,18 +258,7 @@ class CPC(nn.Module):
         cpc3_args: str | PathLike | None = None,
         **overrides: Any,
     ) -> "CPC":
-        """Load a minicpc checkpoint or a CPC3 checkpoint (converted), from a local path, a URL, or the name of a
-        registered pretrained model (see `minicpc.PRETRAINED`, or run `python -m minicpc list`).
-
-        minicpc: weights (`epoch_{n}.pt`), a training checkpoint (`checkpoint.pt`) or a bare state dict.
-        The architecture is read from the `config.json` next to the checkpoint (a full training configuration
-        with a "model" entry, or a bare `CPCConfig`), and defaults to `CPCConfig()` if there is none.
-        CPC3: the architecture is read from `cpc3_args` if given, else from the checkpoint itself (older layout),
-        else from `checkpoint_args.json` next to the checkpoint. CPC3 checkpoints without a prediction network
-        keep a randomly initialized predictor.
-        In both cases, `overrides` replace fields of the model configuration.
-        The model is returned in eval mode (no dropout): call `.train()` to train it further.
-        """
+        """Load a minicpc or CPC3 checkpoint, from a local path, URL, or the name of a registered pretrained model."""
         path = resolve_pretrained(path)
         checkpoint = load_checkpoint(path)
         if not is_cpc3_checkpoint(checkpoint):

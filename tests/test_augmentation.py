@@ -1,5 +1,5 @@
 import shutil
-import subprocess  # noqa: S404
+import subprocess  # ruff: ignore[suspicious-subprocess-import]
 
 import numpy as np
 import pytest
@@ -30,7 +30,7 @@ def waveform(num_samples: int, seed: int = 0) -> torch.Tensor:
 def sox_cli(x: torch.Tensor, effects: list[list[str]], output_type: str) -> np.ndarray:
     """One chain with the sox command line tool, output forced to the input length (as WavAugment)."""
     command = ["sox", "-q", "-R", "-t", "f32", "-r", str(SAMPLE_RATE), "-c", "1", "-", "-t", output_type, "-"]
-    result = subprocess.run(  # noqa: S603
+    result = subprocess.run(  # ruff: ignore[subprocess-without-shell-equals-true]
         [*command, *(arg for effect in effects for arg in effect)],
         input=x.numpy().tobytes(),
         capture_output=True,

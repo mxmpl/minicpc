@@ -1,38 +1,55 @@
 # Contrastive Predictive Coding for audio
 
 This repository provides a minimal reimplementation of Constrastive Predictive Coding (CPC) for audio.
-The main goal is to provide a simpler and faster implementation to facilitate iteration.
+It provides a simple and fast implementation to facilitate iteration.
 The original code can be found here: https://github.com/bootphon/CPC3.
 
 ## Installation
 
-Clone this repository and install `minicpc` via pip:
+```bash
+pip install minicpc
+```
+
+Or clone this repository:
 ```bash
 git clone https://github.com/mxmpl/minicpc
 cd minicpc
-pip install -e . # Or `uv sync`
+uv sync # Or `pip install -e .`
 ```
 
 ## Usage
 
-Run `python -m minicpc` with one of two subcommands:
-- `python -m minicpc train config.toml`: train on one GPU. Relaunching the same command resumes from the last
-  checkpoint, mid-epoch included. For several GPUs (DDP), launch one process per GPU, with
-  `torchrun --nproc-per-node 8 -m minicpc train config.toml` or under SLURM with
-  `srun --ntasks-per-node 8 --gpus-per-task 1 python -m minicpc train config.toml`. `batch_size` is the global batch,
-  split evenly over the GPUs. Batches are made of groups of `group_size` windows (8, as CPC3) from one speaker, which
-  draw their negatives among themselves; whatever the number of GPUs. Resuming needs the same number of GPUs.
-- `python -m minicpc extract model manifest output`: extract features (subdirectory `output/0` for the output of the
-  convolutional encoder, and one subdirectory `output/{k}` per LSTM layer `k`) with a pretrained model (minicpc or CPC3, local path, URL or registered name). Run this before ABX evaluation.
+### Training
 
-The training configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required. The model
-architecture goes in an optional `[model]` table. See the [defaults](./src/minicpc/config.py) and the two shipped
-configurations: [configs/cpc-small.toml](./configs/cpc-small.toml) (CPC3 recipe, 256 hidden, 2-layer LSTM, batch 64)
-and [configs/cpc-big.toml](./configs/cpc-big.toml) (ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512,
-dropout 0.5 on the predictions). The number of options is intentionally limited to keep the code simple.
+Train on one GPU:
+
+```bash
+python -m minicpc train config.toml
+```
+
+Relaunching the same command resumes from the last checkpoint, mid-epoch included.
+
+For several GPUs (DDP), launch one process per GPU, with:
+- `torchrun --nproc-per-node 8 -m minicpc train config.toml`, or
+- `srun --ntasks-per-node 8 --gpus-per-task 1 python -m minicpc train config.toml` under SLURM.
+
+### Configuration and setup
+
+The configuration is a TOML file. Only `workdir`, `train_manifest` and `val_manifest` are required.
+
+The model architecture goes in an optional `[model]` table. See the [defaults](./src/minicpc/config.py) and the two
+shipped configurations: [configs/cpc-small.toml](./configs/cpc-small.toml)
+(CPC3 recipe, 256 hidden, 2-layer LSTM, batch 64) and [configs/cpc-big.toml](./configs/cpc-big.toml)
+(ZeroSpeech 2021 CPC-big: 512 hidden, 4-layer LSTM, batch 512, dropout 0.5 on the predictions).
+
+`batch_size` is the global batch, split evenly over the GPUs. Batches are made of groups of `group_size` windows
+(8, as CPC3) from one speaker, which draw their negatives among themselves; whatever the number of GPUs.
+Resuming needs the same number of GPUs.
 
 Manifests use the following format: a CSV or JSONL file with columns `fileid`, `path` and `num_samples`
 (`num_frames` is also accepted). The training manifest also needs a `speaker` column.
+A simple script to create the manifest files for training on LibriSpeech can be found in
+[scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
 
 The working directory contains:
 - `config.json`: the full configuration, including the model configuration under `"model"`.
@@ -41,22 +58,16 @@ The working directory contains:
   end of each epoch.
 - `train.jsonl` and `val.jsonl`: the logs, one JSON object per line.
 
+Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default).
+
 Audio is decoded with [torchcodec](https://github.com/meta-pytorch/torchcodec), which requires FFmpeg (versions 4 to 9).
 Files must be mono 16 kHz; `.wav` files are decoded faster than other formats.
 
-On CUDA, training uses mixed precision (`precision = "auto"`: bf16 if the GPU supports it, else fp16 with gradient
-scaling) and `torch.compile` (`compile = true`). Set `precision = "fp32"` and `compile = false` to train in fp32 as
-CPC3 (TF32 matmuls stay enabled). There is no gradient clipping; the gradient norm is logged.
-Set `profile_step = N` to profile a few training steps after step N with the torch profiler: a Chrome trace (open it
-in [Perfetto](https://ui.perfetto.dev)) and a table of the most expensive operators are written to `workdir/profile`.
-
-Training can augment the past with pitch shift + reverb, as in CPC3 (`augment_past = true`, off by default). This
-runs the same libsox effects chains as CPC3 in the data loading workers, and needs the `sox-effects` package
-(`pip install sox-effects`, not installed with minicpc). The augmentation takes about 2 ms of CPU per window, so
-data loading can limit training speed: use as many workers as CPU cores.
+### Pretrained models
 
 To load a pretrained model, either a minicpc checkpoint (with its `config.json` in the same directory) or a CPC3
-checkpoint (`checkpoint_{epoch}.pt`, with its `checkpoint_args.json` in the same directory), from a local path or a URL.
+checkpoint (`checkpoint_{epoch}.pt`, with `checkpoint_args.json` in the same directory), from a local path or a URL.
+
 ```python
 from minicpc import CPC
 
@@ -65,6 +76,7 @@ model = CPC.from_pretrained("path/or/url/to/epoch_200.pt")
 The model is returned in eval mode (no dropout); call `model.train()` to train it further.
 
 Pretrained models can also be loaded by name, in Python or with `python -m minicpc extract`:
+
 ```python
 model = CPC.from_pretrained("librilight-60k")
 ```
@@ -79,8 +91,16 @@ Checkpoints are downloaded once and cached by torch hub.
 
 These three checkpoints have no prediction network: only the encoder and the LSTM are pretrained.
 
-A simple script to create the manifest files for training on LibriSpeech can be found in
-[scripts/librispeech_manifest.py](./scripts/librispeech_manifest.py). Adapt it to your needs.
+### Extract intermediate representations
+
+To extract features with a pretrained model (minicpc or CPC3, local path, URL or registered name):
+
+```bash
+python -m minicpc extract model manifest output
+```
+
+You will get subdirectory `output/0` for the output of the convolutional encoder, and one subdirectory
+`output/{k}` per LSTM layer `k`.
 
 ## Tests
 

@@ -65,11 +65,11 @@ def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
 @needs_cuda
 @pytest.mark.slow
 @pytest.mark.parametrize("precision", ["bf16", "fp16"])
-@pytest.mark.parametrize("compile", [False, True])
-def test_cuda_training(cfg: Config, precision: str, compile: bool) -> None:
+@pytest.mark.parametrize("torch_compile", [False, True])
+def test_cuda_training(cfg: Config, precision: str, torch_compile: bool) -> None:
     if precision == "bf16" and not torch.cuda.is_bf16_supported(including_emulation=False):
         pytest.skip("no native bf16")
-    cfg = dataclasses.replace(cfg, precision=precision, compile=compile)
+    cfg = dataclasses.replace(cfg, precision=precision, compile=torch_compile)
     settings = torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark
     train(cfg)
     assert (torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark) == settings  # Restored on exit
@@ -145,8 +145,9 @@ def test_cuda_matches_cpu(hidden_size: int) -> None:
 @pytest.mark.parametrize("hidden_size", [256, 512])  # cpc-small and cpc-big: head dimensions 32 and 64
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16, torch.float16])
 def test_memory_efficient_attention(hidden_size: int, dtype: torch.dtype) -> None:
-    """The memory-efficient SDPA kernel accepts the float relpos mask at the real predictor sizes (116 frames), and
-    matches the math kernel. Otherwise SDPA silently falls back to the math kernel, which materializes the attention."""
+    """The memory-efficient SDPA kernel accepts the float relpos mask at the
+    real predictor sizes (116 frames), and matches the math kernel.
+    Otherwise SDPA silently falls back to the math kernel, which materializes the attention."""
     if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(including_emulation=False):
         pytest.skip("no native bf16")
     cfg = dataclasses.replace(CPCConfig(), hidden_size=hidden_size, dropout=0.0)
@@ -186,7 +187,9 @@ def test_graphed_lstm_matches_eager(monkeypatch: pytest.MonkeyPatch, dtype: torc
     def run(batch: torch.Tensor) -> list[torch.Tensor]:
         with torch.autocast("cuda", dtype or torch.float32, enabled=dtype is not None):
             outputs = model(batch, batch)
-        loss = sum((output.float() * weight[: len(batch)]).sum() for output, weight in zip(outputs, weights))
+        loss = sum(
+            (output.float() * weight[: len(batch)]).sum() for output, weight in zip(outputs, weights, strict=False)
+        )
         return [output.detach().float() for output in outputs] + list(
             torch.autograd.grad(loss, list(model.parameters()))
         )
