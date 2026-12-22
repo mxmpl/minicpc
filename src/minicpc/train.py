@@ -1,8 +1,8 @@
 import dataclasses
+import json
 from contextlib import ExitStack
 from pathlib import Path
 
-import orjson
 import torch
 from torch import distributed as dist
 from torch.nn.parallel import DistributedDataParallel
@@ -78,7 +78,8 @@ def train(cfg: Config) -> None:
         run_dir = Path(cfg.run_dir).resolve()
         if env.is_main:
             run_dir.mkdir(parents=True, exist_ok=True)
-            (run_dir / CONFIG_FILE).write_bytes(orjson.dumps(dataclasses.asdict(cfg), option=orjson.OPT_INDENT_2))
+            config = json.dumps(dataclasses.asdict(cfg), ensure_ascii=False, indent=2)
+            (run_dir / CONFIG_FILE).write_text(config, encoding="utf-8")
 
         # Model, criterion, optimizer, scheduler, dataloaders
         model = CPC(cfg.model).to(device)

@@ -1,8 +1,9 @@
 import dataclasses
 import hashlib
 import json
+import math
 import os
-import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import subprocess
 from collections.abc import Iterable
 from contextlib import AbstractContextManager, nullcontext
 from functools import cached_property
@@ -13,7 +14,6 @@ from urllib.error import HTTPError
 from urllib.parse import urljoin, urlparse
 from urllib.request import urlopen
 
-import orjson
 import torch
 from torch import Tensor
 from torch import distributed as dist
@@ -37,7 +37,7 @@ def read_sibling_json(path: str | PathLike, name: str) -> dict[str, Any] | None:
         sibling = Path(path).parent / name
         return json.loads(sibling.read_text(encoding="utf-8")) if sibling.is_file() else None
     try:
-        with urlopen(urljoin(str(path), name)) as response:  # ruff: ignore[suspicious-url-open-usage] (http(s) only, checked by is_url)
+        with urlopen(urljoin(str(path), name)) as response:  # ruff: ignore[suspicious-url-open-usage]
             return json.load(response)
     except HTTPError as error:
         if error.code == 404:
@@ -53,7 +53,9 @@ def save_atomic(obj: Any, path: Path) -> None:
 
 
 def write_jsonl(file: BinaryIO, infos: dict[str, Any]) -> None:
-    file.write(orjson.dumps(infos, option=orjson.OPT_APPEND_NEWLINE))
+    infos = {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in infos.items()}
+    line = json.dumps(infos, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+    file.write(f"{line}\n".encode())
     file.flush()
 
 

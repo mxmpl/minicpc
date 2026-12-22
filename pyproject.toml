@@ -22,7 +22,6 @@ classifiers = [
 dependencies = [
   "more-itertools>=10.6.0",
   "numpy>=2.2.3",
-  "orjson>=3.13.0",
   "polars>=1.24.0",
   "sox-effects>=0.2.0",
   "torch>=2.11.0",
@@ -77,40 +76,44 @@ select = [
   "suspicious",
   "complexity",
   "performance",
+  "pedantic",
   "style",
-  "security",
   "ANN",  # flake8-annotations
   "FBT",  # flake8-boolean-trap
-  "B",  # flake8-bugbear
-  "A",  # flake8-builtins
   "PT",  # flake8-pytest-style
-  "RET",  # flake8-return
-  "SIM",  # flake8-simplify
-  "TC",  # flake8-type-checking
-  "ARG",  # flake8-unused-arguments
-  "PTH",  # flake8-use-pathlib
-  "N",  # pep8-naming
-  "PERF",  # Perflint
   "E",  # pycodestyle
-  "PLW",  # Pylint
-  "UP",  # pyupgrade
-  "FURB",  # refurb
-  "RUF",  # Ruff
+  "global-statement",
+  "too-many-statements-in-try-clause",
+  "unnecessary-class-parentheses",
+  "consecutive-global-or-nonlocal-statements",
+  "incorrectly-parenthesized-tuple-in-subscript",
+  "non-empty-init-module",
 ]
-ignore = ["any-type"]
+ignore = [
+  "any-type",
+  "raise-exception-with-message",
+  "f-string-in-exception",
+  "string-literal-in-exception",
+]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = [
-  "boolean-type-hint-positional-argument",
+  "boolean-annotated-positional-parameter",
 ]
 "src/minicpc/kernels.py" = [
-  "boolean-type-hint-positional-argument",
-  "invalid-argument-name",
-  "missing-type-function-argument",
+  "boolean-annotated-positional-parameter",
+  "non-lowercase-parameter-name",
+  "unannotated-parameter",
 ]
 
 [tool.ruff.lint.pep8-naming]
 extend-ignore-names = ["F"]  # from torch.nn import functional as F
+
+[tool.ruff.lint.pylint]
+allow-magic-value-types = ["int", "float", "str"]
+
+[tool.ty.analysis]
+allowed-unresolved-imports = ["triton.**"]  # only installed on Linux
 
 [tool.ty.src]
 exclude = ["tests/CPC3"]

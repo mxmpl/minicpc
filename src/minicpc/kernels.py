@@ -150,7 +150,7 @@ def _negative_logits_backward(
     return grad_predictions, grad_latent
 
 
-def _setup_context(ctx: torch.autograd.function.FunctionCtx, inputs: tuple, output: Tensor) -> None:  # ruff: ignore[unused-function-argument]
+def _setup_context(ctx: torch.autograd.function.FunctionCtx, inputs: tuple, output: Tensor) -> None:  # ruff: ignore[unused-function-parameter]
     predictions, latent, indices, tf32 = inputs
     ctx.save_for_backward(predictions, latent, indices)
     ctx.tf32 = tf32  # ty: ignore[missing-attribute]

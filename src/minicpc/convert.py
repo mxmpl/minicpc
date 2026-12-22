@@ -74,7 +74,7 @@ def cpc3_config(args: Mapping[str, Any], *, with_predictor: bool = True) -> dict
     if with_predictor:
         expected |= {"rnnMode": "transformer", "multihead_rnn": True, "abspos": False}
     errors = [f"{key}={args[key]!r} (expected {value!r})" for key, value in expected.items() if args[key] != value]
-    if args["cpc_mode"] not in (None, "none"):
+    if args["cpc_mode"] not in {None, "none"}:
         errors.append(f"cpc_mode={args['cpc_mode']!r} (expected None)")
     if args["hiddenEncoder"] != args["hiddenGar"]:
         errors.append(f"hiddenEncoder={args['hiddenEncoder']} != hiddenGar={args['hiddenGar']}")

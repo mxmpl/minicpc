@@ -150,7 +150,7 @@ def ipl_root(http_root: tuple[str, Path], monkeypatch: pytest.MonkeyPatch) -> It
     (root / "repo").mkdir()
     monkeypatch.setattr(registry, "_IPL_INDEX", root / "repo" / "index.jsonl.zst")
     yield root / "repo"
-    registry._ipl_models.cache_clear()
+    registry._ipl_models.cache_clear()  # ruff: ignore[private-member-access]
 
 
 def save_ipl_runs(root: Path, cfg: CPCConfig, names: list[str]) -> dict[str, CPC]:
@@ -171,7 +171,7 @@ def save_ipl_runs(root: Path, cfg: CPCConfig, names: list[str]) -> dict[str, CPC
             }
         )
     pl.DataFrame(rows).write_ndjson(root / "index.jsonl.zst", compression="zstd")
-    registry._ipl_models.cache_clear()
+    registry._ipl_models.cache_clear()  # ruff: ignore[private-member-access]
     return models
 
 

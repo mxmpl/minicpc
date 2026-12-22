@@ -2,7 +2,6 @@ import io
 import json
 from pathlib import Path
 
-import orjson
 import pytest
 import torch
 from hypothesis import given
@@ -50,9 +49,11 @@ def test_write_jsonl() -> None:
     file = io.BytesIO()
     write_jsonl(file, {"step": 1, "loss": 0.5})
     write_jsonl(file, {"step": 2, "loss": 0.25})
-    assert [orjson.loads(line) for line in file.getvalue().splitlines()] == [
+    write_jsonl(file, {"step": 3, "loss": float("nan")})
+    assert [json.loads(line) for line in file.getvalue().splitlines()] == [
         {"step": 1, "loss": 0.5},
         {"step": 2, "loss": 0.25},
+        {"step": 3, "loss": None},  # NaN is not valid JSON
     ]
 
 

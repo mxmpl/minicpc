@@ -1,7 +1,7 @@
 import torch
 from torch import Tensor, nn
 from torch.nn import functional as F
-from torch.utils._triton import has_triton
+from torch.utils._triton import has_triton  # ruff: ignore[import-private-name]
 
 HAS_TRITON = has_triton()
 if HAS_TRITON:
@@ -48,6 +48,17 @@ def negative_logits(predictions: Tensor, latent: Tensor, flat_idx: Tensor) -> Te
     return predictions @ latent[flat_idx].transpose(2, 3)
 
 
+def accuracies(logits: Tensor, flat_idx: Tensor) -> Tensor:
+    batch_size, window_size, num_predictions, _ = logits.shape
+    seq_len = window_size + num_predictions
+    times = torch.arange(window_size, device=logits.device).unsqueeze(1)
+    steps = times + torch.arange(1, num_predictions + 1, device=logits.device)  # (W, K): frame of each positive
+    positive_idx = torch.arange(batch_size, device=logits.device).view(-1, 1, 1) * seq_len + steps  # (B, W, K)
+    is_positive = flat_idx.unsqueeze(2) == positive_idx.unsqueeze(3)  # (B, W, K, N)
+    best_negative = logits[..., 1:].masked_fill(is_positive, -torch.inf).amax(dim=-1)
+    return (logits[..., 0] >= best_negative).float().mean(dim=(0, 1))
+
+
 class InfoNCELoss(nn.Module):
     def __init__(self, *, group_size: int, num_predictions: int = 12, num_negatives: int = 128) -> None:
         super().__init__()
@@ -76,14 +87,4 @@ class InfoNCELoss(nn.Module):
         logits = torch.cat((positive_logits, neg_logits), dim=-1) / dim  # The positive is at index 0
         target = torch.zeros(logits.numel() // logits.size(-1), dtype=torch.long, device=latent.device)
         losses = F.cross_entropy(logits.flatten(0, 2), target, reduction="none").view(logits.shape[:-1])
-        return losses.mean(dim=(0, 1)), self.accuracies(logits.detach(), flat_idx)
-
-    def accuracies(self, logits: Tensor, flat_idx: Tensor) -> Tensor:
-        batch_size, window_size, num_predictions, _ = logits.shape
-        seq_len = window_size + num_predictions
-        times = torch.arange(window_size, device=logits.device).unsqueeze(1)
-        steps = times + torch.arange(1, num_predictions + 1, device=logits.device)  # (W, K): frame of each positive
-        positive_idx = torch.arange(batch_size, device=logits.device).view(-1, 1, 1) * seq_len + steps  # (B, W, K)
-        is_positive = flat_idx.unsqueeze(2) == positive_idx.unsqueeze(3)  # (B, W, K, N)
-        best_negative = logits[..., 1:].masked_fill(is_positive, -torch.inf).amax(dim=-1)
-        return (logits[..., 0] >= best_negative).float().mean(dim=(0, 1))
+        return losses.mean(dim=(0, 1)), accuracies(logits.detach(), flat_idx)

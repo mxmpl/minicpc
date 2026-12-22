@@ -191,7 +191,7 @@ def test_triton_negative_logits(
 ) -> None:
     """Triton kernels against the gather + matmul in float64: logits and both gradients, errors relative to the
     norm of each tensor. Exact float32 gives ~3e-7, TF32 ~8e-4."""
-    from minicpc.kernels import negative_logits
+    from minicpc.kernels import negative_logits  # ruff: ignore[import-outside-top-level]
 
     gen = torch.Generator("cuda").manual_seed(0)
     predictions = torch.randn(batch_size, window_size, num_predictions, dim, device="cuda", generator=gen)
@@ -213,7 +213,7 @@ def test_triton_negative_logits(
 @needs_cuda
 def test_triton_negative_logits_opcheck() -> None:
     """Schema, fake tensor, autograd registration and torch.compile support of the custom op."""
-    from minicpc.kernels import negative_logits
+    from minicpc.kernels import negative_logits  # ruff: ignore[import-outside-top-level]
 
     gen = torch.Generator("cuda").manual_seed(0)
     predictions = torch.randn(2, 5, 3, 16, device="cuda", generator=gen, requires_grad=True)

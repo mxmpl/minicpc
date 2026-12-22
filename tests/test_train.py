@@ -8,7 +8,6 @@ import sys
 from pathlib import Path
 from typing import Any
 
-import orjson
 import pytest
 import torch
 from conftest import TINY, MakeCorpus
@@ -17,6 +16,7 @@ import minicpc.__main__
 import minicpc.train
 from minicpc.__main__ import main
 from minicpc.config import Config, CPCConfig
+from minicpc.data import load_audio, read_manifest
 from minicpc.features import extract_features
 from minicpc.model import CONFIG_FILE, CPC
 from minicpc.train import CHECKPOINT_FILE, train
@@ -55,7 +55,7 @@ def cfg(tmp_path: Path, make_corpus: MakeCorpus) -> Config:
 
 
 def read_jsonl(path: Path) -> list[dict[str, Any]]:
-    return [orjson.loads(line) for line in path.read_bytes().splitlines()]
+    return [json.loads(line) for line in path.read_bytes().splitlines()]
 
 
 def assert_same_state_dicts(a: dict[str, torch.Tensor], b: dict[str, torch.Tensor]) -> None:
@@ -137,7 +137,7 @@ def test_profiler(cfg: Config) -> None:
     files = sorted(path.name for path in (Path(cfg.run_dir) / "profile").iterdir())
     step = 2 + 1 + 5  # Skipped, warmup, active
     assert files == [f"step_{step}.json"]
-    assert orjson.loads((Path(cfg.run_dir) / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
+    assert json.loads((Path(cfg.run_dir) / "profile" / f"step_{step}.json").read_bytes())["traceEvents"]
 
 
 def test_no_profiler_after_profile_step(cfg: Config) -> None:
@@ -250,7 +250,6 @@ def test_extract_features(tmp_path: Path, make_corpus: MakeCorpus) -> None:
     manifest = make_corpus({"spk": [16000, 8000]}, name="extract.csv")
     output = tmp_path / "features"
     extract_features(str(run / "epoch_1.pt"), str(manifest), str(output))
-    from minicpc.data import load_audio, read_manifest
 
     assert sorted(p.name for p in output.iterdir()) == sorted(str(k) for k in range(TINY.num_lstm_layers + 1))
     for file in read_manifest(manifest):

@@ -1,11 +1,11 @@
 """Speed options (PLAN.md, Phase 5): precision resolution, and CUDA-only checks of autocast, GradScaler and compile."""
 
 import dataclasses
+import json
 import math
 from collections.abc import Iterator
 from pathlib import Path
 
-import orjson
 import pytest
 import torch
 from conftest import TINY, MakeCorpus
@@ -73,7 +73,7 @@ def test_cuda_training(cfg: Config, precision: str, torch_compile: bool) -> None
     settings = torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark
     train(cfg)
     assert (torch.get_float32_matmul_precision(), torch.backends.cudnn.benchmark) == settings  # Restored on exit
-    logs = [orjson.loads(line) for line in (Path(cfg.run_dir) / "train.jsonl").read_bytes().splitlines()]
+    logs = [json.loads(line) for line in (Path(cfg.run_dir) / "train.jsonl").read_bytes().splitlines()]
     assert logs
     assert all(math.isfinite(log["loss"]) for log in logs)
     assert all(("grad_scale" in log) == (precision == "fp16") for log in logs)

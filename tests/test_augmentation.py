@@ -1,5 +1,5 @@
 import shutil
-import subprocess  # ruff: ignore[suspicious-subprocess-import]
+import subprocess
 
 import numpy as np
 import pytest

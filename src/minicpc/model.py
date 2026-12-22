@@ -155,7 +155,7 @@ class GraphedLSTM:
 
 class _ReplayLSTM(torch.autograd.Function):
     @staticmethod
-    def forward(ctx: Any, graphed: GraphedLSTM, x: Tensor, *params: Tensor) -> Tensor:  # ruff: ignore[unused-static-method-argument]
+    def forward(ctx: Any, graphed: GraphedLSTM, x: Tensor, *params: Tensor) -> Tensor:  # ruff: ignore[unused-static-method-parameter]
         ctx.graphed = graphed
         graphed.static_input.copy_(x)
         graphed.forward_graph.replay()

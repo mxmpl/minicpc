@@ -71,7 +71,7 @@ class Config:
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Config":
-        data = data | {"model": CPCConfig(**data.get("model", {}))}
+        data |= {"model": CPCConfig(**data.get("model", {}))}
         return cls(**data)
 
 

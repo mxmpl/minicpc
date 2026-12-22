@@ -94,7 +94,7 @@ def make_corpus(tmp_path: Path, write_audio: WriteAudio) -> MakeCorpus:
 
 
 class QuietHandler(http.server.SimpleHTTPRequestHandler):
-    def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-argument-shadowing]
+    def log_message(self, format: str, *args: Any) -> None:  # ruff: ignore[builtin-parameter-shadowing]
         pass
 
 

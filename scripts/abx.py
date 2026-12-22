@@ -1,6 +1,7 @@
 import argparse
 import contextlib
 import gzip
+import json
 import os
 import re
 import shutil
@@ -10,7 +11,6 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlparse
 
-import orjson
 import torch
 from fastabx import zerospeech_abx
 from filelock import FileLock
@@ -53,7 +53,7 @@ def already_scored(path_jsonl: Path, model: str, item: str) -> bool:
     if not path_jsonl.is_file():
         return False
     with FileLock(path_jsonl.with_suffix(".jsonl.lock")), path_jsonl.open("rb") as f:
-        return any((r := orjson.loads(line))["model"] == model and r["item"] == item for line in f if line.strip())
+        return any((r := json.loads(line))["model"] == model and r["item"] == item for line in f if line.strip())
 
 
 def append_jsonl(path_jsonl: Path, lines: list[dict]) -> None:
